@@ -24,6 +24,8 @@ All of it goes into one VMA pool sized exactly (fsr4/fsr4_f4.inc f4fg_build): ev
 makers takes `lsfg_alloc_pool()` (the module's, null outside that build step) as its pool.
 Run on the /tmp work copy after patch_lsfg_mvfg.py (setup.sh, G6_FSR4_FG=1). Anchors must match exactly once.
 """
+import os
+import re
 import sys
 
 TAG = "F4i store"
@@ -155,3 +157,49 @@ patch("lsfg_vk.cpp", [
      "\taci.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;\n\taci.pool = lsfg_alloc_pool(); /* " + TAG + " */\n"
      "\tVkBuffer buffer = VK_NULL_HANDLE;"),
 ])
+
+
+def strip_fn_body(src, sig, new_body=None):
+    idx = src.index(sig)
+    b = src.index("{\n", idx)
+    depth, pos = 0, b
+    while pos < len(src):
+        if src[pos] == "{":
+            depth += 1
+        elif src[pos] == "}":
+            depth -= 1
+            if depth == 0:
+                break
+        pos += 1
+    if new_body is None:
+        return src[:idx] + src[pos + 1:]
+    return src[:b] + new_body + src[pos + 1:]
+
+
+if os.environ.get("G6_NO_LSFG") == "1":
+    bh_path = S + "lsfg_backend.h"
+    bh = open(bh_path).read().replace('#include "lossless_dll.h"\n', "")
+    bh = bh.replace("std::unique_ptr<LsfgChain> m_chain;", "LsfgChain* m_chain = nullptr;")
+    bh = re.sub(r"\tbool Create\([^;]+\);\n", "", bh)
+    open(bh_path, "w").write(bh)
+
+    bc_path = S + "lsfg_backend.cpp"
+    bc = open(bc_path).read()
+    bc = strip_fn_body(bc, "bool Backend::Create(")
+    bc = strip_fn_body(
+        bc,
+        "bool Backend::Record(VkCommandBuffer cmd, u32 gens, u32 target)",
+        "{\n\t(void)cmd; (void)gens; (void)target;\n\treturn false;\n}",
+    )
+    bc = bc.replace("\tif (m_chain)\n\t\treturn &m_chain->Input(count);\n", "")
+    bc = bc.replace("m_chain.reset();", "m_chain = nullptr;")
+    bc = bc.replace("m_chain->Reset();", "").replace("m_chain->Advance();", "")
+    bc = re.sub(r"\(void\)m_chain;\s*", "", bc)
+    open(bc_path, "w").write(bc)
+
+    cc_path = S + "lsfg_common.cpp"
+    cc = open(cc_path).read()
+    idx_p = cc.index("LsfgPass::LsfgPass(")
+    idx_d = cc.index("DescriptorPool CreateLsfgDescriptorPool(")
+    open(cc_path, "w").write(cc[:idx_p] + "#if 0\n" + cc[idx_p:idx_d] + "#endif\n" + cc[idx_d:])
+    print(f"{bc_path} + {cc_path}: stripped LSFG chain/pass references (G6_NO_LSFG)")

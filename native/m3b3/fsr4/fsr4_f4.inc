@@ -2257,8 +2257,9 @@ static bool f4q_diet_decide(VkDevice device, VmaAllocator allocator, uint64_t al
     const f5_layout lay4 = f5_fg_layout(true, true, true);
     const uint64_t pool4 = x4_asked ? f4fg_size(device, allocator, lay4, &store4, &motion4) : 0;
     /* the tier: x4 if asked and it fits, then x3 if asked (or x4 was) and it fits, else F4q's rule as it always was
-     * (off: no diet pool to try) */
-    const int tier = f5_tier_base_ps5(sum, big, all, n1440, off ? 0 : pool, pool3, pool4, x3_asked, x4_asked, take);
+     * (off: no diet pool to try); Base PS5 1440p-only reserves n1440 */
+    (void)all;
+    const int tier = f5_tier_base_ps5(sum, big, n1440, off ? 0 : pool, pool3, pool4, x3_asked, x4_asked, take);
     g_f5_x4 = tier == F5_TIER_X4;
     g_f5_x3 = tier == F5_TIER_X3 || g_f5_x4;
     g_f5_x4_asked = x4_asked; /* F5d S7: the menu's ON X4 help (asked and short) */
@@ -2310,18 +2311,18 @@ static bool f4q_diet_decide(VkDevice device, VmaAllocator allocator, uint64_t al
         if (g_f5_x3)
             return true; /* the diet store's paths, with the second output and pyramid */
     }
-    const char *v = "SHORT: Frame gen gives its store for 4K (F4n)";
+    const char *v = "SHORT: Frame gen gives its store (F4n)";
     const bool ok = tier == F5_TIER_BOTH || tier == F5_TIER_BOTH_M8;
     if (off)
-        v = "OFF by " F4Q_RING3_FLAG ": Frame gen gives its store for 4K (F4n)";
+        v = "OFF by " F4Q_RING3_FLAG ": Frame gen gives its store (F4n)";
     else if (!pool)
         v = "SHORT: the driver refused a throw-away image while sizing the diet store - F4n's layout";
     else if (tier == F5_TIER_BOTH)
-        v = "BOTH: Output 4K and Frame gen together";
+        v = "BOTH: FSR4 1440p pairs and Frame gen together";
     else if (tier == F5_TIER_BOTH_M8)
-        v = "BOTH (margin 8): FSR4's margin 16 -> 8 MiB, Output 4K and Frame gen together";
+        v = "BOTH (margin 8): FSR4's margin 16 -> 8 MiB, FSR4 1440p pairs and Frame gen together";
     const int64_t kept = (int64_t)sum - (int64_t)*take - (int64_t)pool;
-    F4L("F4q: 4K with Frame gen: FSR4 %.1f + pool %.1f (store %.1f - previous frame 1 x %ux%u + output 1 x %ux%u; MOTION "
+    F4L("F4q: 1440p with Frame gen: FSR4 %.1f + pool %.1f (store %.1f - previous frame 1 x %ux%u + output 1 x %ux%u; MOTION "
         "%.1f, one pyramid) of the kernel's %.1f (largest block %.1f): the game keeps %.1f (%.0f wanted) - %s\n",
         (double)*take / 1048576.0, (double)pool / 1048576.0, (double)store / 1048576.0, LSFG_W, LSFG_H, LSFG_W, LSFG_H,
         (double)motion / 1048576.0, (double)sum / 1048576.0, (double)big / 1048576.0,
@@ -3643,9 +3644,8 @@ static void f4_defer(VkDevice device, VmaAllocator allocator, uint32_t qf)
                 n1440 = (n1440 + margin + 0x1fffffull) & ~0x1fffffull;
             g_f4q_diet = f4q_diet_decide(device, allocator, all, n1440, &diet_take);
         }
-        /* F5: the x3 layout is the diet store too, but FSR4 keeps its 1440p pairs only - the 4K pairs are left out as in
-         * F4n's layout (and come back the same way if Frame gen is then not built: f4n_after_fg (b)) */
-        const bool fg_holds_4k = g_f4fg_asked && (!g_f4q_diet || g_f5_x3);
+        /* Base PS5 1440p-only: f5_tier_base_ps5 reserves n1440, so 4K pairs stay left out while FG is asked */
+        const bool fg_holds_4k = g_f4fg_asked;
 #endif
         for (int v = 0; v < F4_NVAR; v++)
         {

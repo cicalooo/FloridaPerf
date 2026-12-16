@@ -1,12 +1,12 @@
 #!/bin/bash
-# Build FloridaPerf (Base PS5 · 120 Hz HDR · FSR3 2x/3x/4x + MOTION 2x; FSR4 upscaling when RUN14 is set)
+# Build FloridaPerf (Base PS5 · 120 Hz HDR · FSR3 2x/3x/4x + MOTION 2x; FSR4.1 upscaling included when fsr4_f4_data.h is present)
 # and the single-file loader payload (payloads/floridaperf.elf). Run toolchain/setup.sh first; set PS5SX2=<checkout>.
 set -euo pipefail
 TC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; REPO="$TC/.."; M3="$REPO/native/m3b3"
 (
   . "$TC/env.sh"
   export G6_NO_LSFG=1 G6_MULTIGEN=1 G6_INLINE=1 G6_MVFG=1
-  if [ -n "${RUN14:-}" ] || [ "${G6_FSR4_F4:-0}" = 1 ]; then
+  if [ "${G6_FSR4_F4:-}" != 0 ] && { [ -f "$M3/fsr4/fsr4_f4_data.h" ] || [ -n "${RUN14:-}" ] || [ "${G6_FSR4_F4:-0}" = 1 ]; }; then
     export G6_FSR4_F4=1 G6_FSR4_FG=1
   else
     export G6_FSR4_F4=0 G6_FSR4_FG=0
