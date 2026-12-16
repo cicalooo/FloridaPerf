@@ -106,7 +106,8 @@ int main(void) {
     CHECK(current_mm_mode() == MODE_40_80, "default profile maps to MODE_40_80");
     CHECK(has("ps5-fg-fsr3") && has("ps5-fg-hudalways") && has("ps5-fg-patch-120hz") &&
               has("ps5-fg-patch-fps-40") && has("ps5-fg-late") && has("ps5-fg-noadapt") &&
-              has("ps5-fg-render-1080") && has("ps5-fg-patch-lightgfx") && has("ps5-fg-patch-skipintro"),
+              has("ps5-fg-upscaler-fsr4") && has("ps5-fg-render-1080") && has("ps5-fg-patch-lightgfx") &&
+              has("ps5-fg-patch-skipintro"),
           "perf-40-80 switches set");
     g_out[0] = 0;
     fg_profiles(BASE_1270);

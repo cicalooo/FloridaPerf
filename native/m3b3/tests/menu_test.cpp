@@ -253,7 +253,15 @@ static void test_structure(void)
     CHECK(g_md_rcount[0] <= MD_MAX_ITEMS, "main has %d rows", g_md_rcount[0]);
     CHECK(MD_TX0 + MD_TW == MD_BUF_TPR, "menu flush right-aligned to display buffer (%u + %u == %u)",
           MD_TX0, MD_TW, MD_BUF_TPR);
-    CHECK(strcmp(MD_UPS_NAMES[UPS_FSR4], "FSR4 LITE") == 0, "clean FSR4 LITE upscaler label");
+    CHECK(strcmp(MD_UPS_NAMES[UPS_FSR4], "FSR4.1 LITE") == 0, "clean FSR4.1 LITE upscaler label");
+    CHECK(strcmp(MD_UPS_NAMES[UPS_FSR4FULL], "FSR4.1 FULL") == 0, "clean FSR4.1 FULL upscaler label");
+    static const char *const k_stat_ups[] = {"FSR4.1 LITE", "FSR4.1 FULL", "GAME TAA", "NATIVE", "PSSR"};
+    for (int i = 0; i < 5; i++)
+    {
+        const char *p = k_stat_ups[i];
+        while (*p)
+            CHECK(md_glyph(MF_STAT, md_utf8(p)) != nullptr, "stat upscaler \"%s\" missing MF_STAT glyph", k_stat_ups[i]);
+    }
     for (int id = 0; id < IT_COUNT; id++)
         for (int vi = 0; vi < MD_IT[id].nvals; vi++)
         {
@@ -830,6 +838,7 @@ static void test_floridaperf_modes(void)
                 continue;
             md_view v = {};
             v.page = p, v.sel = sel, v.real_fps = 40, v.gen_fps = 40, v.hdr = true;
+            v.ups = UPS_FSR4, v.ups_live = true;
             for (int i = 0; i < g_md_rcount[p]; i++)
                 v.vals[i] = s.v[g_md_rowid[p][i]];
             md_render(g_cv, v);

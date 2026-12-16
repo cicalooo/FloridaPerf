@@ -485,7 +485,7 @@ static void menu_ups_helps(int ups, bool greyed, const char **ups_help, const ch
         if (sz[0] == sz[2] && sz[1] == sz[3])
             snprintf(lock1, sizeof(lock1), "Locked: launched at %ux%u, no upscale step.", sz[0], sz[1]);
         else
-            snprintf(lock1, sizeof(lock1), "Locked: no FSR4 chain for %ux%u → %ux%u.", sz[0], sz[1], sz[2], sz[3]);
+            snprintf(lock1, sizeof(lock1), "Locked: no FSR4.1 chain for %ux%u → %ux%u.", sz[0], sz[1], sz[2], sz[3]);
         l1 = lock1;
         l2_over = "Game patches: Launch upscale TO 1440P, or QUALITY.";
     }
@@ -511,7 +511,7 @@ static void menu_ups_helps(int ups, bool greyed, const char **ups_help, const ch
             l2_over = f4_pairs_text(fam, known ? sz[3] : 1440u);
         }
 #else
-        l1 = "FSR4: not in this build.";
+        l1 = "FSR4.1: not in this build.";
 #endif
     }
     else
@@ -2028,6 +2028,8 @@ static void *menu_thread(void *arg)
             }
             v.real_fps = g_mstat_real, v.gen_fps = g_mstat_gen;
             v.hdr = hdr;
+            v.ups = g_ival[IT_UPSCALER];
+            v.ups_live = true;
             const uint64_t t0 = tsc();
             md_render(g_mpic.cv, v);
             const uint64_t t1 = tsc();

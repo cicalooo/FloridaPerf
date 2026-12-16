@@ -172,12 +172,12 @@ enum
 /* the names shown (2026-12-05, the owner's): FSR4-SOLIZ is the student, FSR4 the teacher (2026-12-04: FSR4-SOLIZ
  * LITE / FSR 4.1.2; up to F4h they read FSR4 / FSR4 FULL). Display only: the switches (upscaler-fsr4,
  * upscaler-fsr4full), the status file's ups= values and the logs' chain names (S3_*, P5h_*) and wording are unchanged */
-static const char *const MD_UPS_NAMES[UPS_COUNT] = {"OFF", "GAME TAA", "FSR4 LITE", "FSR4", "PSSR"};
+static const char *const MD_UPS_NAMES[UPS_COUNT] = {"OFF", "GAME TAA", "FSR4.1 LITE", "FSR4.1 FULL", "PSSR"};
 static const char *const MD_UPS_HELP[UPS_COUNT] = {
     "The game’s upscaler as shipped, nothing changed in it.\nEach launch starts here unless Keep after restart is ON.",
     "The game’s own TAA upscales from the render resolution\nbelow, until the game closes. OFF: native at once.",
-    "FSR4 LITE over GAME TAA, for the size pairs it supports.\nAny other resolution pair falls back to GAME TAA.",
-    "FSR4 (full FP16 network): higher GPU cost.\nSame pairs as FSR4 LITE; others use GAME TAA.",
+    "FSR4.1 LITE (fast student network) over GAME TAA.\nUnsupported resolution pairs fall back to GAME TAA.",
+    "FSR4.1 FULL (full FP16 network): higher GPU cost.\nSame pairs as FSR4.1 LITE; others use GAME TAA.",
     "PSSR, kept on this PS5 Pro (/data/ps5-fg-keep-pssr).\nShown only: it cannot be changed here."};
 /* a Pro's Upscaler row (IT_TAAMODE shown as "Upscaler"): PSSR 35% or GAME TAA, changed at the next launch */
 static const char *const MD_UPS_PRO_NEXT_HELP[2] = {
@@ -279,11 +279,11 @@ static const char *const MD_MODE_HELP[6] = {
 static const char *const MD_RCAS_F4_HELP =
     "FSR4’s own RCAS, as in AMD’s SDK: sharpens the upscaled\npicture before the game’s post and tonemap. At once.";
 static const char *const MD_RCAS_F4_OFF_HELP =
-    "Sharpens FSR4 output only: pick FSR4 LITE or FSR4\nin Upscaling. GAME TAA is not sharpened here.";
+    "Sharpens FSR4.1 output only: pick FSR4.1 LITE or FULL\nin Upscaling. GAME TAA is not sharpened here.";
 static const char *const MD_COLOR_F4_HELP =
     "Vibrance & contrast on FSR4’s picture, before the\ngame’s post and tonemap. The HUD keeps its colours.";
 static const char *const MD_COLOR_F4_OFF_HELP =
-    "Grades FSR4 output only: pick FSR4 LITE or FSR4\nin Upscaling. GAME TAA is not graded here.";
+    "Grades FSR4.1 output only: pick FSR4.1 LITE or FULL\nin Upscaling. GAME TAA is not graded here.";
 #endif
 static const char *const MD_GEN_HELP[2] = {
     "AMD FidelityFX FSR 3.1 frame gen: 2x, bonus 3x & 4x,\nnative in 120 Hz HDR with SW/HW10 resolve.",
@@ -1001,6 +1001,8 @@ struct md_view
     int vals[MD_MAX_ITEMS]; /* the page's values, a row each */
     int real_fps, gen_fps;  /* < 0: still measuring */
     bool hdr;
+    int ups;
+    bool ups_live;
 };
 static inline const md_item *md_page_items(int page, int *count)
 {
@@ -1302,6 +1304,20 @@ static void md_render(uint16_t *cv, const md_view &v)
     /* header: crisp monochrome title, subtle page subtitle, live telemetry chips */
     const float L = MD_L;
     md_text(cv, MF_TITLE, L, MD_INSET + 40, "FLORIDAPERF", MD_WHITE, 2.f);
+    if (v.ups_live)
+    {
+        const bool is_f4 = v.ups == UPS_FSR4 || v.ups == UPS_FSR4FULL;
+        const char *ulab = v.ups == UPS_FSR4FULL ? "FSR4.1 FULL"
+                         : v.ups == UPS_FSR4     ? "FSR4.1 LITE"
+                         : v.ups == UPS_TAA      ? "GAME TAA"
+                         : v.ups == UPS_PSSR     ? "PSSR"
+                                                 : "NATIVE";
+        const float uy = MD_INSET + 62;
+        const float uw = md_text_w(MF_STAT, ulab, 1.5f);
+        const float ux = (MD_W - L) - uw;
+        md_dot(cv, ux - 18.f, uy + 14.f, is_f4 ? MD_ACCENT : md_rgb{96, 102, 114}, 5.5f);
+        md_text(cv, MF_STAT, ux, uy, ulab, is_f4 ? MD_ACCENT : MD_MUTED, 1.5f);
+    }
     md_text(cv, MF_SUB, L + 2, MD_INSET + 140,
             v.page >= MD_GG && v.page < MD_GG + MD_GG_NPAGES ? MD_GG_TITLES[v.page - MD_GG]
             : v.page == 4                                    ? "UPSCALING"
@@ -1600,7 +1616,7 @@ static int mb_size(char *b, size_t n, unsigned w, unsigned h)
 /* fg_status.hpp format_ups: "FSR4-SOLIZ 1080p → 1440p", "TAA 1440p", "OFF", + " (APPLYING)" / " (NOT APPLIED)" */
 static bool mb_ups(char *b, size_t n, const md_stats_view &v)
 {
-    static const char *const names[4] = {"OFF", "TAA", "FSR4 LITE", "FSR4"};
+    static const char *const names[4] = {"OFF", "TAA", "FSR4.1 LITE", "FSR4.1 FULL"};
     b[0] = 0;
     const char *name = v.ups >= 0 && v.ups < 4 ? names[v.ups] : nullptr;
     const bool have_in = v.rin_w && v.rin_h, have_out = v.rout_w && v.rout_h;
