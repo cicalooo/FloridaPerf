@@ -641,10 +641,10 @@ static void one_report(int model, int64_t dms_mib, uint32_t fw) {
     static char on[2048];
     snprintf(head, sizeof(head),
              "build: FloridaPerf (" ONE_NAME ")\n"
-             "made for: " TITLE_ID " version " GP_APPVER ", code fingerprint %016lx\n"
+             "made for: " GTA_TITLES_TEXT " version " GP_APPVER ", code fingerprint %016lx\n"
              "firmware: %x.%02x (%#x)\n"
              "console: %s (direct memory %lld MiB)\n"
-             "game: " TITLE_ID "; the version of your copy is checked when it launches - see the \"game check\" lines of the "
+             "game: " GTA_TITLES_TEXT "; the version of your copy is checked when it launches - see the \"game check\" lines of the "
              "loader log\n",
              (unsigned long)FP_HASH, (fw >> 24) & 0xff, (fw >> 16) & 0xff, fw,
              model == GP_MODEL_PRO ? "PS5 Pro" : model == GP_MODEL_BASE ? "base PS5" : "not known", (long long)dms_mib);

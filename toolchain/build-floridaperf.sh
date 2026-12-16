@@ -20,4 +20,6 @@ TC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; REPO="$TC/.."; M3="$REPO/nat
   sha256_short() { (sha256sum "$1" 2>/dev/null || shasum -a 256 "$1") | cut -c1-8; }
   echo "module $(sha256_short "$M3/vk.bin") ($(file_size "$M3/vk.bin") bytes, fsr4=$G6_FSR4_F4)"
 )
-bash "$REPO/native/one/build.sh" | tail -5
+bash -n "$REPO/native/one/build.sh" >/dev/null
+ONE_OUT=floridaperf-oneshot.elf bash "$REPO/native/one/build.sh" | tail -5
+PAYLOAD="$REPO/payloads/floridaperf-oneshot.elf" OUT=floridaperf.elf bash "$REPO/native/auto/build.sh"

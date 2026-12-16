@@ -6,7 +6,7 @@ Research/homebrew code for a jailbroken PS5 (`GPL-3.0-or-later`; see `LICENSE`).
 
 | Part | Path | Notes |
 |---|---|---|
-| Payload & launch hooks | `native/one/`, `native/m2r/`, `native/m3b2/` | Produces `payloads/floridaperf.elf` |
+| Payload & resident autoboot | `native/one/`, `native/auto/`, `native/m2r/`, `native/m3b2/` | Produces resident `payloads/floridaperf.elf` (embeds `payloads/floridaperf-oneshot.elf`, no launch timer) |
 | In-game module (FG, FSR4, FSR3, Menu) | `native/m3b3/` | No `Lossless.dll` / no LSFG shader code paths (`G6_NO_LSFG=1`) |
 | PS5 Vulkan driver + archives | `driver/` | Source + prebuilt `driver/prebuilt/lib/*.a` |
 | FSR 3.1 / MOTION / RCAS shaders | `native/m3b3/fsr3/`, `native/m3b3/*.comp` | Generated headers checked by `native/m3b3/check_spv_headers.sh` |
@@ -26,7 +26,8 @@ Research/homebrew code for a jailbroken PS5 (`GPL-3.0-or-later`; see `LICENSE`).
 # 1. One-time local toolchain + AGC stub setup
 bash toolchain/setup.sh
 
-# 2. Build module + single-file payload -> payloads/floridaperf.elf
+# 2. Build module + resident always-listening payload -> payloads/floridaperf.elf
+#    (embeds payloads/floridaperf-oneshot.elf; no launch wait timeout, re-arms across close/reopen)
 #    Omit RUN14 for Game TAA + FSR3; set RUN14=... for FSR4 upscaling + 4X support
 PS5SX2=/path/to/PS5SX2 RUN14=/path/to/weights bash toolchain/build-floridaperf.sh
 ```

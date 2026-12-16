@@ -38,4 +38,4 @@ bash native/m3b3/tests/run_menu_test.sh
 bash native/m3b3/fsr4/tests/run_f5_test.sh
 ```
 
-See [BUILD.md](BUILD.md) for cross-compiling `payloads/floridaperf.elf` with a PS5 payload SDK.
+See [BUILD.md](BUILD.md) for cross-compiling the resident always-listening `payloads/floridaperf.elf` (suitable for autoboot; continuously re-arms across GTA VI launches, closes, and reopens) with a PS5 payload SDK.

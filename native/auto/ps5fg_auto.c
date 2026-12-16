@@ -36,7 +36,8 @@
 #include <ps5/kernel.h>
 #include <ps5/klog.h>
 
-#define TITLE_ID "PPSA38500"
+#include "../m2r/gta_titles.h"
+
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
 #define LOG_PATH "/data/ps5-framegen-logs/ps5-fg-auto.txt"
 #define AUTO_LOCK "/data/ps5-fg-auto.pid"
@@ -111,7 +112,7 @@ static void raise_rights(void) {
     }
 }
 
-/* the game's eboot process (title PPSA38500), or 0 */
+/* the game's eboot process (any GTA VI title ID, ../m2r/gta_titles.h), or 0 */
 static pid_t find_game(void) {
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
     size_t len = 0;
@@ -131,10 +132,9 @@ static pid_t find_game(void) {
         app_info_t ai;
         memset(&ai, 0, sizeof(ai));
         /* as native/one/ps5fg.c: the title ID's offset in the app-info record is not fixed, so search all of it */
-        if (sceKernelGetAppInfo(ki->ki_pid, &ai) == 0 && strstr(ki->ki_comm, "eboot") != NULL)
-            for (size_t o = 0; o + 9 <= sizeof(ai); o++)
-                if (memcmp((const char *)&ai + o, TITLE_ID, 9) == 0)
-                    found = ki->ki_pid;
+        if (sceKernelGetAppInfo(ki->ki_pid, &ai) == 0 && strstr(ki->ki_comm, "eboot") != NULL &&
+            gta_title_in(&ai, sizeof(ai)))
+            found = ki->ki_pid;
         p += ki->ki_structsize;
     }
     free(buf);
@@ -163,6 +163,33 @@ static int read_text(const char *path, char *buf, size_t cap) {
 static int file_has(const char *path, const char *needle) {
     static char buf[65536];
     return read_text(path, buf, sizeof(buf)) && strstr(buf, needle) != NULL;
+}
+/* why the payload stopped before the launch, for the notification: its last "why: " line, else the line right before
+ * "ps5-fg: done". Empty when neither is present. */
+static void loader_reason(char *res, size_t cap) {
+    static char buf[65536];
+    res[0] = 0;
+    if (cap < 2 || !read_text(LOADER_LOG, buf, sizeof(buf)))
+        return;
+    const char *w = NULL;
+    for (const char *p = buf; (p = strstr(p, "why: ")) != NULL; p += 5)
+        if (p == buf || p[-1] == '\n')
+            w = p + 5;
+    if (!w) {
+        const char *d = strstr(buf, "\nps5-fg: done");
+        if (!d)
+            return;
+        w = d;
+        while (w > buf && w[-1] != '\n')
+            w--;
+    }
+    size_t n = strcspn(w, "\r\n");
+    if (n >= cap)
+        n = cap - 1;
+    while (n > 0 && (w[n - 1] == '.' || w[n - 1] == ' '))
+        n--;
+    memcpy(res, w, n);
+    res[n] = 0;
 }
 /* real frames the module handled so far ("flips=N" starts the run log's first line); -1 = not there yet */
 static long run_flips(void) {
@@ -324,13 +351,12 @@ int main(void) {
         if (pthread_create(&th, NULL, sensors_thread, NULL) == 0) /* the stats overlay's readings */
             pthread_detach(th);
     }
-    logf_("resident (payload %zu bytes embedded)\n", (size_t)(g_payload_end - g_payload));
-    printf("ps5-fg-auto: resident. Launch the game whenever you like; frame generation comes on by itself.\n"
-           "Log: %s\n", LOG_PATH);
+    logf_("FloridaPerf resident listener started (payload %zu bytes embedded)\n", (size_t)(g_payload_end - g_payload));
+    printf("floridaperf: resident listener active. Launch GTA VI whenever you like.\nLog: %s\n", LOG_PATH);
     fflush(stdout);
-    notify(was_off ? "Frame generation: automatic mode on (Auto-launch was OFF - on again).\nLaunch the game whenever "
-                     "you like."
-                   : "Frame generation: automatic mode on.\nLaunch the game whenever you like.");
+    notify(was_off ? "FloridaPerf: automatic mode on (Auto-launch was OFF - on again).\nLaunch GTA VI whenever you "
+                     "like."
+                   : "FloridaPerf: resident listener on.\nLaunch GTA VI whenever you like.");
     for (unsigned cycle = 1;; cycle++) {
         if (find_game() > 0) {
             logf_("cycle %u: the game is running - waiting for it to close (frame generation arms with the game closed)\n",
@@ -345,7 +371,7 @@ int main(void) {
             pid_t pid = 0;
             while ((pid = find_game()) <= 0)
                 nap(2);
-            notify("Frame generation: Auto-launch is OFF (menu).\nSend the auto-launcher again to turn it back on.");
+            notify("FloridaPerf: Auto-launch is OFF (menu).\nRestart the payload to turn it back on.");
             while (find_game() == pid)
                 nap(2);
             continue;
@@ -354,8 +380,8 @@ int main(void) {
             (void)unlink(GUARD);
             logf_("cycle %u: the last session loaded frame generation but ended before it ran properly - this launch "
                   "runs without it, the next one tries again\n", cycle);
-            notify("Frame generation did not start properly last time.\nThis launch runs without it; the next one "
-                   "tries again.");
+            notify("FloridaPerf did not start properly last time.\nThis launch runs without it; the next one tries "
+                   "again.");
             pid_t pid = 0;
             while ((pid = find_game()) <= 0)
                 nap(2);
@@ -385,7 +411,7 @@ int main(void) {
         pid_t pid = 0;
         int reported = 0;
         while ((pid = find_game()) <= 0) {
-            /* the payload stopped before the game started (e.g. no Lossless.dll for a tester build): say so once */
+            /* the payload stopped before the game started: report the specific reason once */
             if (!reported && file_has(LOADER_LOG, "has no profile in fw_profiles.h")) { /* m2inj's line */
                 /* no row for this firmware: re-arming at every launch can never work (the payload already showed
                  * a notification saying so) - stop instead of failing again each time */
@@ -395,8 +421,15 @@ int main(void) {
             }
             if (!reported && file_has(LOADER_LOG, "ps5-fg: done")) {
                 reported = 1;
-                logf_("cycle %u: the payload stopped before the launch - see %s\n", cycle, LOADER_LOG);
-                notify("Frame generation could not arm.\nSee /data/ps5-framegen-logs/ps5-fg-loader.txt.");
+                char reason[240], msg[400];
+                loader_reason(reason, sizeof(reason));
+                logf_("cycle %u: the payload stopped before the launch%s%s - see %s\n", cycle, reason[0] ? ": " : "",
+                      reason, LOADER_LOG);
+                if (reason[0])
+                    snprintf(msg, sizeof(msg), "FloridaPerf could not arm:\n%s.\n(Log: %s)", reason, LOADER_LOG);
+                else
+                    snprintf(msg, sizeof(msg), "FloridaPerf could not arm.\nSee %s.", LOADER_LOG);
+                notify(msg);
             }
             nap(1);
         }
