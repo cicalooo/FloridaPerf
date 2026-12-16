@@ -1,0 +1,75 @@
+name: host checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The reghook test compares the current code against the repo's initial commit or REGHOOK_SRC_HASH.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Shell and Python syntax
+        run: |
+          while IFS= read -r f; do bash -n "$f"; done < <(git ls-files '*.sh')
+          git ls-files -z '*.py' | xargs -0 python3 -m compileall -q
+
+      - name: Shader headers match their sources
+        run: bash native/m3b3/check_spv_headers.sh
+
+      - name: Firmware and reghook host test
+        run: bash native/m2r/tests/run_hook_fw_test.sh
+
+      - name: Code area layout host test
+        run: bash native/one/tests/run_cave_layout_test.sh
+
+      - name: FloridaPerf profiles, settings and report host tests
+        run: |
+          bash native/one/tests/run_profiles_test.sh
+          bash native/one/tests/run_settings_test.sh
+          bash native/one/tests/run_report_test.sh
+          bash native/one/tests/run_module_reason_test.sh
+
+      - name: Graphics settings tab, probe, Series S and key net host tests
+        run: |
+          bash native/one/tests/run_gfxtab_test.sh
+          bash native/one/tests/run_gfxprobe_test.sh
+          bash native/one/tests/run_seriess_test.sh
+          bash native/one/tests/run_ssk_test.sh
+          bash native/one/tests/run_gamegfx_file_test.sh
+
+      - name: No 64-bit masks on 99-row lists or removed XML/LSFG/true1440p code
+        run: |
+          ! grep -nE '1ull <<|1ULL <<|\(uint64_t\)1 <<' native/one/seriess.inc native/one/gamegfx_file.h \
+              native/m3b3/gfxset.inc native/m3b3/menu_draw.h native/m3b3/menu.inc
+          ! grep -rnE 'user_patches\.inc|xml_patches\.h|IT_XML|true1440p|ONE_60|tester_dll_ok' native/
+
+      - name: Base PS5 pacing, ME barriers, present guard and menu FPS host tests
+        run: |
+          bash native/m3b3/tests/run_pacing_test.sh
+          bash native/m3b3/tests/run_me_barrier_test.sh
+          bash native/m3b3/tests/run_ev_ring_test.sh
+          bash native/m3b3/tests/run_present_guard_test.sh
+          bash native/m3b3/tests/run_menu_fps_test.sh
+
+      - name: Graphics settings reader, stats bar and menu host tests
+        run: |
+          bash native/m3b3/tests/run_gfxset_test.sh
+          bash native/m3b3/tests/run_statbar_test.sh
+          bash native/m3b3/tests/run_menu_test.sh
+
+      - name: FSR4 F5 tier, GPU rstat, PM4 walker and hitch report host tests
+        run: |
+          bash native/m3b3/fsr4/tests/run_f5_test.sh
+          bash native/m3b3/fsr4/tests/run_rstat_test.sh
+          bash native/m3b3/fsr4/tests/run_pm4_walk_test.sh
+          python3 native/tools/tests/hitch_report_selftest.py
