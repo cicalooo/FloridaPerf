@@ -1852,7 +1852,8 @@ static void me_rewrite(uint32_t *buf, uint32_t n)
     g_me_blocks++;
     g_me_last = hits;
     g_me_last_disp = disp;
-    if (want < 0 || (uint32_t)want != hits)
+    /* FSR3 batches independent passes with barrier=false, so 1 <= hits <= want is expected when barriers are on */
+    if (disp < 0 || (want == 0 ? hits != 0u : (hits == 0u || hits > (uint32_t)want)))
         g_me_mismatches++;
 }
 #if G6_MVFG

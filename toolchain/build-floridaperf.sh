@@ -11,7 +11,7 @@ TC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; REPO="$TC/.."; M3="$REPO/nat
   else
     export G6_FSR4_F4=0 G6_FSR4_FG=0
   fi
-  bash "$M3/gen_mvfg_spv_h.sh"
+  bash "$M3/check_spv_headers.sh" >/dev/null 2>&1 || bash "$M3/gen_mvfg_spv_h.sh"
   bash "$M3/setup.sh" > /dev/null
   bash "$M3/build-lsfg.sh" > "$TC/module-build.log" 2>&1 || { tail -20 "$TC/module-build.log"; exit 1; }
   cp /tmp/g6mod/lsfg/mod-native.elf "$M3/vk.bin"
