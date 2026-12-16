@@ -13,8 +13,8 @@ if [ "$(git -C "$REPO" rev-parse --is-shallow-repository)" = true ] && [ -z "${1
   exit 2
 fi
 SINGLE_COMMIT_DEF=""
-if [ "$(git -C "$REPO" rev-parse "$REF")" = "$(git -C "$REPO" rev-parse HEAD)" ]; then
-  # Single-commit repo (e.g. initial FloridaPerf import): verify reghook_blob.h hash matches current sources and test against HEAD.
+if git -C "$REPO" show "$REF:native/m2r/reghook.c" 2>/dev/null | grep -q "expand_count"; then
+  # FloridaPerf baseline already includes the multi-registration fix in REF: verify reghook_blob.h hash matches current sources.
   want=$(python3 -I -c 'import hashlib,sys; print(hashlib.sha256(b"".join(open(p,"rb").read().replace(b"\r",b"") for p in sys.argv[1:])).hexdigest()[:16])' \
     "$M2R/reghook.c" "$M2R/reg_shared.h")
   grep -q "REGHOOK_SRC_HASH \"$want\"" "$M2R/reghook_blob.h" || {

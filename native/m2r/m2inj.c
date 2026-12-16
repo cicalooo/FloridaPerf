@@ -26,8 +26,8 @@
 #include "reg_shared.h"
 #include "fw_profiles.h"
 #include "proc_write.h"
+#include "gta_titles.h"
 
-#define TITLE_ID "PPSA38500"
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
 #define VA_REG_STUB 0x8f678e0u
 #define VA_REG_GOT 0xa3eaa28u
@@ -50,11 +50,11 @@ static unsigned g_nbuf(void) {
     return g_fw ? g_fw->nbuf : 4;
 #endif
 }
-#define POLL_MS 30
+#define POLL_MS 15
 #define WAIT_LAUNCH_S 120
-/* how long main() watches for the launch: WAIT_LAUNCH_S, or < 0 = no limit (the one payload sets that when the
- * auto-launcher armed it: it is sent before the game starts and waits for whenever the player launches it) */
-int m2inj_wait_launch_s = WAIT_LAUNCH_S;
+/* how long main() watches for the launch: -1 = no limit by default (the auto-launcher and standalone sends both wait
+ * across closes and reopens without timing out). */
+int m2inj_wait_launch_s = -1;
 #define WAIT_REG_S 90
 
 typedef struct app_info {
@@ -115,10 +115,16 @@ static pid_t find_game(void) {
             break;
         app_info_t ai;
         memset(&ai, 0, sizeof(ai));
-        if (sceKernelGetAppInfo(ki->ki_pid, &ai) == 0 && strstr(ki->ki_comm, "eboot") != NULL)
-            for (size_t o = 0; o + 9 <= sizeof(ai); o++)
-                if (memcmp((const char *)&ai + o, TITLE_ID, 9) == 0)
-                    found = ki->ki_pid;
+        if (sceKernelGetAppInfo(ki->ki_pid, &ai) == 0 && strstr(ki->ki_comm, "eboot") != NULL) {
+            const char *t = gta_title_in(&ai, sizeof(ai));
+            if (t) {
+                found = ki->ki_pid;
+                static const char *said;
+                if (t != said) /* once per title: which one this copy is, for a report */
+                    out("the game is running under title ID %s (pid %d)\n", t, (int)ki->ki_pid);
+                said = t;
+            }
+        }
         p += ki->ki_structsize;
     }
     free(buf);
@@ -168,7 +174,7 @@ static void report_other_games(void) {
             }
         }
         if (air == 0 && looks_like_title_id(ai.title_id)) {
-            const int ours = memcmp(ai.title_id, TITLE_ID, 9) == 0, eboot = strstr(ki->ki_comm, "eboot") != NULL;
+            const int ours = gta_title_at(ai.title_id) != NULL, eboot = strstr(ki->ki_comm, "eboot") != NULL;
             int known = 0;
             for (int k = 0; k < nseen; k++)
                 known |= memcmp(seen[k], ai.title_id, 9) == 0;
@@ -177,11 +183,11 @@ static void report_other_games(void) {
                     memcpy(seen[nseen], ai.title_id, 9);
                     seen[nseen++][9] = 0;
                     if (ours)
-                        out("%s is running as \"%.19s\" (pid %d), not as an eboot process: not recognised as the game\n",
-                            TITLE_ID, ki->ki_comm, (int)ki->ki_pid);
+                        out("%.9s is running as \"%.19s\" (pid %d), not as an eboot process: not recognised as the game\n",
+                            ai.title_id, ki->ki_comm, (int)ki->ki_pid);
                     else
-                        out("a game is running with title ID %.9s (pid %d), not %s: this build only knows %s, nothing "
-                            "is done to it\n", ai.title_id, (int)ki->ki_pid, TITLE_ID, TITLE_ID);
+                        out("a game is running with title ID %.9s (pid %d): this build only knows GTA VI (" GTA_TITLES_TEXT
+                            "), nothing is done to it\n", ai.title_id, (int)ki->ki_pid);
                 }
             }
         }
@@ -203,11 +209,28 @@ static int proc_stopped(pid_t pid) {
         return -1;
     return ((struct kinfo_proc *)buf)->ki_stat == 4;
 }
+/* Reads and writes of the game's memory go one 4 KB page at a time: a write that crosses a page boundary can corrupt
+ * adjacent bytes on base PS5 firmwares, so nothing is ever copied across a page boundary in one call. */
+#define PG_CHUNK(addr, left) ((size_t)(0x1000u - ((addr) & 0xfffu)) < (left) ? (size_t)(0x1000u - ((addr) & 0xfffu)) : (left))
 static int rd(pid_t pid, uintptr_t addr, void *dst, size_t n) {
     memset(dst, 0, n);
-    return mdbg_copyout(pid, (intptr_t)addr, dst, n);
+    for (size_t o = 0, c; o < n; o += c) {
+        c = PG_CHUNK(addr + o, n - o);
+        if (mdbg_copyout(pid, (intptr_t)(addr + o), (uint8_t *)dst + o, c) != 0)
+            return -1;
+    }
+    return 0;
 }
+static int wr_page(pid_t pid, uintptr_t addr, const void *src, size_t n);
 static int wr(pid_t pid, uintptr_t addr, const void *src, size_t n) {
+    for (size_t o = 0, c; o < n; o += c) {
+        c = PG_CHUNK(addr + o, n - o);
+        if (wr_page(pid, addr + o, (const uint8_t *)src + o, c) != 0)
+            return -1;
+    }
+    return 0;
+}
+static int wr_page(pid_t pid, uintptr_t addr, const void *src, size_t n) {
     uint8_t tmp[16];
     if (n <= sizeof(tmp)) {
         if (proc_copyin_paged(kernel_proc_copyin, pid, src, addr, n) == 0 && rd(pid, addr, tmp, n) == 0 &&
@@ -313,6 +336,19 @@ static int try_install(pid_t pid, uintptr_t *data_out) {
     *data_out = data;
     if (cur == cave)
         return 1; /* already hooked */
+    /* Another mod's hook (e.g. ViceTuner / GTAVI Unlock FPS fg=1) hooks this same slot in eboot padding or module tails;
+     * take the slot over cleanly and call the system RegisterBuffers2 directly. */
+    if (cur && !(cur >= base && cur < base + VA_EBOOT_END && !(cur >= base + 0x8f69300u && cur < base + 0x8f6c000u))) {
+        const char *const vl[] = {"libSceVideoOut.sprx"};
+        const uintptr_t real = lib_sym(pid, vl, 1, "sceVideoOutRegisterBuffers2");
+        if (real && cur != real) {
+            out("RegisterBuffers2 was already hooked by another mod (%#lx: ViceTuner's / GTAVI Unlock FPS's own frame "
+                "generation, fg=1?). FloridaPerf takes it over and calls the system's function - set fg=0 in "
+                "ViceTuner (/data/vicetuner/config.txt; GTAVI Unlock FPS: /data/gtavi-unlockfps/fps.txt)\n",
+                (unsigned long)cur);
+            cur = real;
+        }
+    }
     if (!cur || (cur >= base && cur < base + VA_EBOOT_END)) {
         g_why = "RegisterBuffers2 is not linked yet (normal for the first moments of a launch)";
         return 0; /* GOT not linked yet */

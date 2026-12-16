@@ -75,6 +75,10 @@ static const struct fw_profile FW_PROFILES[] = {
      * game's 1440p: 29.96 + 29.8; MOTION (v0.9, GAME TAA 1080p): 30 + 30. Needs SF_POOL_BYTES=0 and the GPU memory
      * -1 GiB game patch (automatic since v0.5). */
     {0x12020000u, "12.02", 1, 0, 4, 12, 0},
+    /* Base PS5, 12.70 (raw 0x12700001): live session verified (second allocator GOT resolved at arm to 0x80029d610,
+     * fallback 0 safe; 6 display buffers registered rc 0, 120 Hz 10-bit HDR, FSR3 FI+OF 5864 gen frames, 0 format
+     * pauses / timeouts / build fails). */
+    {0x12700000u, "12.70", 1, 0, 4, 12, 0},
 };
 static const struct fw_profile FW_GENERIC = {0, "unknown", 0, 0, 4, 12, 0};
 
