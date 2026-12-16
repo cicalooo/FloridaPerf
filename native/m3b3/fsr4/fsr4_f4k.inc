@@ -127,7 +127,7 @@ static const char *f4k_ups_key(int u)
 }
 static const char *f4k_ups_label(int u)
 {
-    return u == UPS_TAA ? "GAME TAA" : u == UPS_FSR4 ? "FSR4-SOLIZ" : u == UPS_FSR4FULL ? "FSR4" : "OFF";
+    return u == UPS_TAA ? "GAME TAA" : u == UPS_FSR4 ? "FSR4 LITE" : u == UPS_FSR4FULL ? "FSR4" : "OFF";
 }
 /* one raw line appended to the set's manifest (no time prefix: the PC parses key=value words) */
 static void f4k_mf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

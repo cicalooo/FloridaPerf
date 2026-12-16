@@ -1973,7 +1973,7 @@ static const char *f4_pairs_text(int family, uint32_t out_h)
      * every height is listed: 720/1080/1116/1188/1260/1440*p is 1079 px of the 848) */
     for (int skip_native = 0; skip_native < 2; skip_native++)
     {
-        int n = snprintf(t, sizeof(t), "%s:", f ? "FSR4" : "FSR4-SOLIZ"); /* the menu's names (MD_UPS_NAMES) */
+        int n = snprintf(t, sizeof(t), "%s:", f ? "FSR4" : "FSR4 LITE"); /* the menu's names (MD_UPS_NAMES) */
         uint32_t last_lh = 0;
         bool star = false;
         for (int k = 0; k < F4_NVAR && n < (int)sizeof(t) - 48; k++)

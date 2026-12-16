@@ -251,20 +251,31 @@ static void test_structure(void)
     CHECK(md_row_of(1, IT_ADAPT) >= 0 && md_row_of(1, IT_MENUFPS) >= 0, "Tuning has Adaptive & Menus FPS");
     CHECK(md_row_of(2, IT_LIGHTGFX) == 0, "Game patches starts with Lighter shadows");
     CHECK(g_md_rcount[0] <= MD_MAX_ITEMS, "main has %d rows", g_md_rcount[0]);
+    CHECK(MD_TX0 + MD_TW == MD_BUF_TPR, "menu flush right-aligned to display buffer (%u + %u == %u)",
+          MD_TX0, MD_TW, MD_BUF_TPR);
+    CHECK(strcmp(MD_UPS_NAMES[UPS_FSR4], "FSR4 LITE") == 0, "clean FSR4 LITE upscaler label");
+    for (int id = 0; id < IT_COUNT; id++)
+        for (int vi = 0; vi < MD_IT[id].nvals; vi++)
+        {
+            const char *p = (id == IT_UPSCALER) ? MD_UPS_NAMES[vi] : MD_IT[id].vals[vi];
+            CHECK(p != nullptr, "MD_IT[%d].vals[%d] non-null", id, vi);
+            while (p && *p)
+                CHECK(md_glyph(MF_PILL, md_utf8(p)) != nullptr, "MD_IT[%d].vals[%d] missing MF_PILL glyph", id, vi);
+        }
     CHECK(MD_IT[IT_MODE].nvals == 5 && strcmp(MD_IT[IT_MODE].vals[0], "40→80") == 0 &&
               strcmp(MD_IT[IT_MODE].vals[1], "30→60") == 0 &&
-              strcmp(MD_IT[IT_MODE].vals[2], "40→120 (3X)") == 0 &&
-              strcmp(MD_IT[IT_MODE].vals[3], "30→120 (4X)") == 0 &&
-              strcmp(MD_IT[IT_MODE].vals[4], "OFF (30)") == 0,
+              strcmp(MD_IT[IT_MODE].vals[2], "40→120 3X") == 0 &&
+              strcmp(MD_IT[IT_MODE].vals[3], "30→120 4X") == 0 &&
+              strcmp(MD_IT[IT_MODE].vals[4], "OFF") == 0,
           "FloridaPerf Mode row values");
     CHECK(MD_IT[IT_GEN].nvals == 2 && strcmp(MD_IT[IT_GEN].vals[0], "FSR3") == 0 &&
               strcmp(MD_IT[IT_GEN].vals[1], "MOTION") == 0,
           "FloridaPerf Generator row: FSR3 / MOTION");
-    /* the titles in the header (the sparkle at MD_W - MD_INSET - 150) */
+    /* page titles fit cleanly inside header bounds */
     for (int k = 0; k < MD_GG_NPAGES; k++)
     {
-        const float w = md_text_w(MF_SUB, MD_GG_TITLES[k], 7.f);
-        CHECK(MD_L + 2 + w <= MD_W - MD_INSET - 150 - 20, "title %s %.1f px", MD_GG_TITLES[k], w);
+        const float w = md_text_w(MF_SUB, MD_GG_TITLES[k], 4.f);
+        CHECK(MD_L + 2 + w <= MD_W - MD_L, "title %s %.1f px", MD_GG_TITLES[k], w);
     }
 }
 
