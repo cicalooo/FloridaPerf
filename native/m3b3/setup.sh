@@ -75,6 +75,10 @@ fi
 if [ "$G6_MVFG" = 1 ]; then
   python3 "$M3/patch_lsfg_mvfg.py"
 fi
+export G6_NO_LSFG=${G6_NO_LSFG:-1}
+if [ "$G6_NO_LSFG" = 1 ] && [ "${G6_FSR4_FG:-0}" != 1 ]; then
+  python3 "$M3/patch_lsfg_ringonly.py"
+fi
 # 2c. A/B (G6_FRAMES_DEVICE_LOCAL=1): the frame images go back to device-local, as PS5SX2 has them
 if [ "${G6_FRAMES_DEVICE_LOCAL:-0}" = 1 ]; then
   python3 "$M3/patch_lsfg_frames_devlocal.py"

@@ -49,6 +49,7 @@ __pycache__/
 !/driver/prebuilt/lib/mesa-util/*.o
 # what toolchain/setup.sh downloads and builds (BUILD.md); its scripts and stub lists are tracked
 /toolchain/dl/
+/toolchain/llvm/
 /toolchain/ps5-payload-sdk/
 /toolchain/sdk285/
 /toolchain/bin/

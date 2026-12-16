@@ -2,9 +2,15 @@
  * Backend::Create). Uses the VKLoader function pointers (the driver's vk* are dynamic via vk_icdGetInstanceProcAddr).
  * Writes /data/ps5-framegen-logs/ps5-lsfg-ok.txt on success. frame_format R8G8B8A8 (the game's buffers are 32bpp, see M2a); 3840x2160.
  */
+#include "g6_build_config.h"
+#ifndef G6_NO_LSFG
+#define G6_NO_LSFG 0 /* Base PS5: omit Lossless.dll / LSFG shaders, keep image store for MOTION/FSR3 */
+#endif
 #include "GS/Renderers/Vulkan/VKLoader.h"
 #include "lsfg_backend.h"
+#if !G6_NO_LSFG
 #include "lossless_dll.h"
+#endif
 
 #include "alloc_shared.h"
 
@@ -578,6 +584,7 @@ static bool submit_wait(VkCommandBuffer cmd, const char *what)
 #define G6_FLOW_SCALE 1.0f
 #endif
 #endif
+#if !G6_NO_LSFG
 static float flow_scale_wanted(void)
 {
     /* every build reads the flags (a base PS5's GPU does not fit the 30->60 chain at 1.0 next to the game) */
@@ -590,6 +597,7 @@ static float flow_scale_wanted(void)
         return 0.5f;
     return G6_FLOW_SCALE;
 }
+#endif
 
 /* the minimal compute probe (ps5vk's probes/c0/dispatch.spv): one trivial pipeline through
  * the full in-process path. If its dispatch completes, compute works in the game's AGC
@@ -1951,11 +1959,13 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
          "F4b: frame generation's resources are NOT made in this build (no Lossless.dll read, no LSFG backend, no MOTION, "
          "no FSR 3.1, no RCAS): real frames only, the memory is the game's and FSR4's\n");
 #else
+#if !G6_NO_LSFG
     /* 3. the player's Lossless.dll -> SPIR-V shader modules */
     const std::string path = lsfg::FindLosslessDll(LSFG_FOLDER);
     lsfg::ShaderModules modules;
     if (lsfg::LoadShaderModules(path, modules) != lsfg::LosslessStatus::Ok)
         return 9;
+#endif
     mark(6);
 
     /* 4. the LSFG backend */
@@ -2032,6 +2042,11 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
 #endif
 
     std::string error;
+    g_backend = new lsfg::Backend();
+#if G6_NO_LSFG
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "lsfg: excluded (G6_NO_LSFG=1) - allocating frame ring + outputs only\n");
+    bool created = g_backend->CreateImagesOnly(pd, device, allocator, LSFG_W, LSFG_H, LSFG_FORMAT, error);
+#else
     const float g_flow = flow_scale_wanted();
     flog("/data/ps5-framegen-logs/ps5-worker.txt", "lsfg: optical flow scale %.2f (%s)\n", (double)g_flow,
          g_flow == G6_FLOW_SCALE ? "build default" : "a /data/ps5-fg-flow* override");
@@ -2041,7 +2056,6 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
     flog("/data/ps5-framegen-logs/ps5-worker.txt", "lsfg: LSFG 3.1 performance shader set\n");
 #endif
     /* global, never freed: the module and its frame loop live for the process */
-    g_backend = new lsfg::Backend();
     /* wide_flow: -1 = auto (probe the driver's storage-image support; ps5vk takes no
      * R8_UNORM storage image, so the flow images go into R32_SFLOAT with the shaders'
      * r8 storage declarations retyped - the port's designed path). 0 forced the R8
@@ -2061,6 +2075,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         created = g_backend->Create(pd, device, allocator, modules, LSFG_W, LSFG_H, LSFG_FORMAT, g_flow, error, -1);
     }
 #endif
+#endif /* !G6_NO_LSFG */
     /* 2026-12-03: LSFG's 76 pipelines are compiled above at every start, whatever the generator. Each compile now runs
      * inside the compile arena (patch_common.py: lsfg_heap_scope around CreateComputePipeline); their small blocks
      * used to come from the game's own heap, and a base PS5 11.60 tester's game closed with an out-of-memory error at

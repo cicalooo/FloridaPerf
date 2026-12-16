@@ -1006,9 +1006,10 @@ static void menu_render_write(void)
 /* ---- the rows <-> the switches ---- */
 static int menu_mode_from_switches(void)
 {
-    return mm_mode(flag_on("gens0"), flag_on("gens1"), flag_on("fps30"), flag_on("f4-x3"), flag_on("f4-x4"),
-                   flag_on("patch-fps-40"), flag_on("patch-fps-unlock"), flag_on("patch-fps-full"),
-                   flag_on("patch-120hz"));
+    bool on[MM_N];
+    for (int i = 0; i < MM_N; i++)
+        on[i] = flag_on(MM_SW[i]);
+    return mm_mode(on);
 }
 /* FloridaPerf runs 120 Hz output across all modes; OTHER leaves patch-120hz alone */
 static bool menu_hz_wanted(void)

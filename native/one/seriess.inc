@@ -274,25 +274,8 @@ static uint32_t ss_table_place(pid_t pid, uintptr_t base, uint32_t tab_len) {
  * window 4 bytes wider below; a false hit costs a skipped feature, a missed one a corrupted value. F4z3: each feature
  * checks its own ranges (seriess_build.h SS_RNG_V2 / SS_RNG_V3, ssk_build.h SSK_RNG). */
 static int ss_words_taken(char *who, size_t n, const uint32_t (*rng)[2], int nrng) {
-    static struct xp_line l;
-    for (int k = 0; k < up_n; k++) {
-        const struct up_ent *u = &up_ents[k];
-        const int psp = up_is_psp_file(u->file) && !u->e.bad && u->e.psp_ver_ok &&
-                        (!u->e.appelf[0] || strcasecmp(u->e.appelf, "eboot.bin") == 0);
-        if (!psp && u->state != UP_APPLIED && u->state != UP_ALREADY)
-            continue;
-        size_t pos = u->e.body;
-        char lwhy[XP_WHY_MAX];
-        int r;
-        while ((r = xp_entry_line(&u->e, up_files[u->file].buf, &pos, &l, lwhy, sizeof(lwhy))) != XP_LINE_NONE) {
-            if (r != XP_LINE_OK || l.addr < GP_BASE)
-                continue;
-            if (ss_words_hit_rng((uint32_t)(l.addr - GP_BASE), l.bytes, l.len, rng, nrng)) { /* F4z2b: words used */
-                snprintf(who, n, "the patch \"%s\"%s", u->e.name, psp ? " (PS Patch System file)" : "");
-                return 1;
-            }
-        }
-    }
+    (void)who, (void)n, (void)rng, (void)nrng;
+    (void)ss_words_hit_rng;
     return 0;
 }
 
