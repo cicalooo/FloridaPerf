@@ -1973,7 +1973,8 @@ enum
     SLOT_NONE = 0,
     SLOT_READY = 1,
     SLOT_CALLED = 2,
-    SLOT_MISSED = 3
+    SLOT_MISSED = 3,
+    SLOT_SKIP = 4
 };
 struct chain_slot
 {
@@ -2011,6 +2012,8 @@ static void inline_chain_into(void *cb, const uint32_t *label, uint64_t prev)
     if (s.seq != prev || !__atomic_compare_exchange_n(&s.state, &ready, SLOT_CALLED, false, __ATOMIC_ACQ_REL,
                                                       __ATOMIC_ACQUIRE))
     {
+        if (g_gens == 0 || (s.seq == prev && ready == SLOT_SKIP))
+            return;
         g_inline_misses++;
         EV("%llu ms: miss in the hook: block %llu not ready (slot seq %llu state %d, worker done %llu)\n",
            (unsigned long long)ev_ms(), (unsigned long long)prev, (unsigned long long)s.seq, (int)s.state,
@@ -2905,7 +2908,9 @@ static void direct_frame(const label_slot &f, uint64_t seq)
  * Anti-Lag (the label wait, which holds up nothing on screen now) */
 static void gpu_flip_frame(const label_slot &f, uint64_t seq)
 {
-    g_slots[seq % 3].state = SLOT_NONE;
+    chain_slot &sk = g_slots[seq % 3];
+    sk.seq = seq;
+    __atomic_store_n(&sk.state, SLOT_SKIP, __ATOMIC_RELEASE);
     drain_presents();
     raise_copy_flag(seq);
     __atomic_store_n(&g_chain_gate, seq, __ATOMIC_RELEASE);
@@ -3030,7 +3035,9 @@ static int wf_begin(const label_slot &f, uint64_t seq, bool first, bool early, w
 #endif
     if (whole)
     {
-        g_slots[seq % 3].state = SLOT_NONE;
+        chain_slot &sk = g_slots[seq % 3];
+        sk.seq = seq;
+        __atomic_store_n(&sk.state, SLOT_SKIP, __ATOMIC_RELEASE);
         if (gens == 0)
             g_off_copied++;
         direct_frame(f, seq);

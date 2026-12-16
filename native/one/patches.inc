@@ -45,7 +45,7 @@ static int up_written_ranges(uint32_t *va, uint32_t *len, int cap, uint32_t lo, 
     return n;
 }
 static int up_write(pid_t pid, uintptr_t at, const uint8_t *src, uint32_t n) {
-    uint8_t back[512];
+    uint8_t back[2048];
     for (uint32_t off = 0; off < n; off += GP_WRITE_PIECE)
         if (wr(pid, at + off, src + off, n - off < GP_WRITE_PIECE ? n - off : GP_WRITE_PIECE) != 0)
             return -1;

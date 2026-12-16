@@ -241,8 +241,19 @@ static int proc_stopped(pid_t pid) {
     return ((struct kinfo_proc *)buf)->ki_stat == 4;
 }
 static int rd(pid_t pid, uintptr_t addr, void *dst, size_t n) {
-    memset(dst, 0, n);
-    return mdbg_copyout(pid, (intptr_t)addr, dst, n);
+    uint8_t *d = (uint8_t *)dst;
+    memset(d, 0, n);
+    while (n) {
+        size_t k = 0x1000u - (addr & 0xfffu);
+        if (k > n)
+            k = n;
+        if (mdbg_copyout(pid, (intptr_t)addr, d, k) != 0)
+            return -1;
+        d += k;
+        addr += k;
+        n -= k;
+    }
+    return 0;
 }
 static int wr(pid_t pid, uintptr_t addr, const void *src, size_t n) {
     uint8_t back[64];
