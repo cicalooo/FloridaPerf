@@ -593,7 +593,12 @@ static void f4q_shape_note(bool ok, uint64_t call)
             e.d[d][2] = have ? r.disp_w[d][3] : 0u;
         }
         __atomic_store_n(&g_f4q_sh.ev_w, w + 1u, __ATOMIC_RELEASE);
-        g_f4_cen_left = F4_CEN_FRAMES;
+        static bool s_odd_cen_done = false;
+        if (!ok && !s_odd_cen_done)
+        {
+            s_odd_cen_done = true;
+            g_f4_cen_left = F4_CEN_FRAMES;
+        }
     }
     g_f4q_sh_pok = ok ? 1 : 0;
     g_f4q_sh_pnd = r.ndisp;
@@ -2821,8 +2826,8 @@ static void f4q_shape_poll(void)
                                                               : "not patched (only the known shape)";
         const char *fg = !fg_on  ? "off"
                          : e.ok  ? "runs again after 30 frames of the known shape"
-                         : fg_keep ? "keeps running (focus-fg)"
-                                   : "held: real frames only";
+                         : fg_keep ? "keeps running"
+                                   : "held: real frames only (focus-hold)";
         F4L("F4q: upscaler shape changed at apply %llu: %u dispatches [%s%s], %u words (was %u dispatches, %u words) - "
             "FSR4 block %s, SKIP %s, Frame gen %s\n",
             (unsigned long long)e.call, e.nd, ds, e.nd > 3u ? ", ..." : "", e.words, e.pnd, e.pwords, blk, sk, fg);
@@ -2837,7 +2842,7 @@ static void f4q_shape_poll(void)
         s_back_seq = 0;
         if (!(hold & 8u))
         {
-            __atomic_store_n(&g_f4q_fg_hold, hold | 8u, __ATOMIC_RELEASE);
+            __atomic_or_fetch(&g_f4q_fg_hold, 8u, __ATOMIC_ACQ_REL);
             if (fg_on)
                 F4L("F4q: Frame gen held while the upscaler's shape is odd (real frames only)\n");
         }
@@ -2849,7 +2854,7 @@ static void f4q_shape_poll(void)
             s_back_seq = seq ? seq : 1u;
         else if (seq - s_back_seq >= 30u)
         {
-            __atomic_store_n(&g_f4q_fg_hold, hold & ~8u, __ATOMIC_RELEASE);
+            __atomic_and_fetch(&g_f4q_fg_hold, ~8u, __ATOMIC_ACQ_REL);
             s_back_seq = 0;
             if (fg_on)
                 F4L("F4q: Frame gen back after 30 frames of the known shape (its history starts over)\n");
@@ -3793,8 +3798,8 @@ static void f4_poll(void)
         }
     }
     {
-        /* F4q 6.5: the Focus test switches (none by default) */
-        const bool fi = sw_on("/data/ps5-fg-f4q-focus-insert"), ff = sw_on("/data/ps5-fg-f4q-focus-fg");
+        /* F4q 6.5: keep Frame gen running through Focus/scan by default (/data/ps5-fg-f4q-focus-hold holds it) */
+        const bool fi = sw_on("/data/ps5-fg-f4q-focus-insert"), ff = !sw_on("/data/ps5-fg-f4q-focus-hold");
         static int said = -1;
         const int now = (fi ? 1 : 0) + (ff ? 2 : 0);
         __atomic_store_n(&g_f4q_focus_insert, fi, __ATOMIC_RELEASE);
@@ -3804,7 +3809,7 @@ static void f4_poll(void)
             said = now;
             F4L("F4q: the upscaler's shape guard: a range that is not the plain two passes gets %s; Frame gen in it %s\n",
                 fi ? "our block anyway (TEST: focus-insert)" : "no FSR4 block (GAME TAA shows)",
-                ff ? "keeps running (TEST: focus-fg)" : "is held (real frames only)");
+                ff ? "keeps running" : "is held (focus-hold)");
         }
     }
     {
@@ -3996,6 +4001,8 @@ static void f4_tick(void)
                 K.oh == f4_var_tab[v].oh && !g_f4.failed[v] && !g_f4.left_out[v] &&
                 (flag ? f4_var_tab[v].family == mode - 1 : g_f4.var == v))
                 want = v;
+    const bool worker_behind = (__atomic_load_n(&g_flip_seq, __ATOMIC_ACQUIRE) -
+                                __atomic_load_n(&g_worker_done, __ATOMIC_ACQUIRE)) >= 2u;
     switch (g_f4.phase)
     {
     case F4P_NONE:
@@ -4006,7 +4013,8 @@ static void f4_tick(void)
                     * a chain is READY, so a switch drains the old chain as always); the new chain is built after it */
         if (g_f4.base == 0)
         {
-            f4_base_step();
+            if (!worker_behind)
+                f4_base_step();
             break;
         }
         g_f4.var = want;
@@ -4020,7 +4028,7 @@ static void f4_tick(void)
             F4L("chain %s: the size pair changed while it was built\n", f4_var_tab[g_f4.var].name);
             f4_variant_destroy(); /* no block of it was ever built */
         }
-        else
+        else if (!worker_behind)
             f4_build_step();
         break;
     case F4P_READY:
@@ -4673,7 +4681,7 @@ static void *f4_status_thread(void *)
                     (unsigned long long)(sh[3] - w_sh[3]), (unsigned long long)(sk[0] - w_skip[0]),
                     (unsigned long long)(sh[4] - w_sh[4]), (unsigned long long)(sh[5] - w_sh[5]),
                     __atomic_load_n(&g_f4q_focus_insert, __ATOMIC_ACQUIRE) ? " | TEST focus-insert" : "",
-                    __atomic_load_n(&g_f4q_focus_fg, __ATOMIC_ACQUIRE) ? " | TEST focus-fg" : "");
+                    !__atomic_load_n(&g_f4q_focus_fg, __ATOMIC_ACQUIRE) ? " | focus-hold" : "");
                 memcpy(w_sh, sh, sizeof(w_sh));
             }
             memcpy(w_skip, sk, sizeof(w_skip));

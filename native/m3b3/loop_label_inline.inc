@@ -2012,7 +2012,11 @@ static void inline_chain_into(void *cb, const uint32_t *label, uint64_t prev)
     if (s.seq != prev || !__atomic_compare_exchange_n(&s.state, &ready, SLOT_CALLED, false, __ATOMIC_ACQ_REL,
                                                       __ATOMIC_ACQUIRE))
     {
-        if (g_gens == 0 || (s.seq == prev && ready == SLOT_SKIP))
+        if (g_gens == 0
+#if G6_FSR4_F4
+            || __atomic_load_n(&g_f4q_fg_hold, __ATOMIC_ACQUIRE) != 0u
+#endif
+            || (s.seq == prev && ready == SLOT_SKIP))
             return;
         g_inline_misses++;
         EV("%llu ms: miss in the hook: block %llu not ready (slot seq %llu state %d, worker done %llu)\n",

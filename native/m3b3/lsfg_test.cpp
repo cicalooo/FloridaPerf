@@ -293,7 +293,7 @@ static volatile uint32_t g_f4q_kfree_mib = 0;  /* the kernel's free MiB at the g
 static volatile uint32_t g_f4q_shape_now = 0, g_f4q_shape_nd = 2;
 static volatile uint64_t g_f4q_shape_tsc = 0;
 static volatile uint32_t g_f4q_fg_hold = 0;
-static volatile bool g_f4q_focus_insert = false, g_f4q_focus_fg = false; /* the test switches (6.5) */
+static volatile bool g_f4q_focus_insert = false, g_f4q_focus_fg = true; /* keep FG running in Focus / scan by default */
 /* F4q 5 (THIET-KE-F4Q 5, F4P 2.1-2.3): the diet store - MOTION's previous frame in one image P (the current one through a
  * raw view on the game's display buffer: mvfg.inc), one output image, one pyramid. Decided at module start (fsr4_f4.inc
  * f4_defer) before FSR4's reservation and f4fg_build; g_f4q_gsrc / g_f4q_prev_ok are the frame worker's, set right
