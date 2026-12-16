@@ -53,8 +53,14 @@ static volatile uint32_t g_ad_n = 0, g_ad_late = 0;
 static uint64_t g_me_fence = 0, g_me_rewrites = 0, g_me_blocks = 0, g_me_mismatches = 0;
 static uint32_t g_me_last = 0;
 static int32_t g_me_last_disp = 0;
-static bool g_menu_fast = false;
+static volatile bool g_menu_fast = false;
+static volatile bool g_menu_bypass = false; /* in menu at native refresh: drop FG & 2-vb hold */
 static uint32_t g_menu_fps = 0;
+static uint64_t g_menu_next_poll = 0;
+static uint32_t g_game_want_gens = 1;
+static bool g_game_want_hold = false;
+static bool g_game_want_hold_f5h = false;
+static bool g_game_want_hold_mode = false;
 #if G6_MVVIEW
 static menu_fps_state g_menu_st = {};
 static uint64_t g_menu_mv = 0, g_menu_fl = 0, g_menu_enters = 0;
@@ -962,6 +968,7 @@ static void measure_refresh(int32_t handle)
     g_period_ticks = period_for(gens, g_vblank_ticks);
     g_gens = gens;
     g_gens_auto = gens;
+    g_game_want_gens = gens;
     /* the game's own rate for this period when we stop (interval = vblanks per real frame; VideoOut's rates go to 2) */
     {
         const uint64_t iv = g_vblank_ticks ? g_period_ticks / g_vblank_ticks : 2;
@@ -1183,26 +1190,93 @@ static uint32_t f5d_poll(bool ok, uint32_t want, uint32_t n_max)
     }
 }
 #endif
+/* Apply gameplay (or menu-bypassed) hold + generated count and retime the limiter through one path. */
+static void apply_live_pacing(uint32_t want, bool hold, bool hold_mode, bool hold_f5h, bool force_retime)
+{
+    g_game_want_gens = want;
+    g_game_want_hold = hold;
+    g_game_want_hold_mode = hold_mode;
+    g_game_want_hold_f5h = hold_f5h;
+    const bool bypass = __atomic_load_n(&g_menu_bypass, __ATOMIC_ACQUIRE);
+    const uint32_t eff_want = bypass ? 0u : want;
+    const bool eff_hold = bypass ? false : hold;
+    bool retimed = false;
+    if (eff_hold != g_hold2)
+    {
+        static bool f5h_was = false; /* F5h: the hold that ends was the fallback's */
+        const bool f5h = eff_hold ? hold_f5h && !hold_mode : f5h_was;
+        f5h_was = eff_hold && f5h;
+        g_hold2 = eff_hold;
+        g_hold2_changes++;
+        g_period_ticks = live_period(eff_want, g_vblank_ticks);
+        retimed = true;
+        flog("/data/ps5-framegen-logs/ps5-worker.txt",
+             "live: 30 -> 60 at 120 Hz %s (each frame %u vblank%s, limiter %.2f fps base)%s\n", eff_hold ? "ON" : "off",
+             eff_hold ? 2u : 1u, eff_hold ? "s" : "", g_period_ticks ? (double)g_tsc_hz / (double)g_period_ticks : 0.0,
+             f5h ? " - F5h: x4's fallback, not the Mode" : "");
+    }
+    if (eff_want != g_gens)
+    {
+        const uint32_t was = g_gens;
+        g_period_ticks = live_period(eff_want, g_vblank_ticks); /* never faster than the game's frame (game_fps_read) */
+        retimed = true;
+        g_gens = eff_want;
+        g_gens_changes++;
+        if (was == 0 && g_backend)
+            g_backend->Reset();
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: %u -> %u generated per real frame (limiter %llu ticks = %.2f fps base)\n",
+             was, eff_want, (unsigned long long)g_period_ticks,
+             g_period_ticks ? (double)g_tsc_hz / (double)g_period_ticks : 0.0);
+    }
+    if (force_retime && !retimed)
+        g_period_ticks = live_period(eff_want, g_vblank_ticks);
+}
+static uint32_t menu_fps_display(uint32_t fps, uint64_t vb, uint64_t gvb)
+{
+    if (!fps || !g_tsc_hz || !vb)
+        return fps == MENU_FPS_REFRESH ? 120u : fps;
+    const double hz = (double)g_tsc_hz / (double)vb;
+    const uint64_t mvb = menu_fps_vblanks(hz, fps, gvb);
+    return (uint32_t)((double)g_tsc_hz / (double)(vb * mvb) + 0.5);
+}
 static void menu_fps_poll(void)
 {
 #if G6_MVVIEW
-    const uint32_t fps = sw_on("/data/ps5-fg-menufps-120") ? 120u : sw_on("/data/ps5-fg-menufps-60") ? 60u : 0u;
+    const uint64_t now = tsc();
+    if (g_menu_next_poll != 0 && now < g_menu_next_poll)
+        return;
+    g_menu_next_poll = now + NS_TO_TSC((uint64_t)MENU_POLL_MS * 1000000ull);
+    const uint32_t fps = sw_on("/data/ps5-fg-menufps-120") ? MENU_FPS_REFRESH
+                       : sw_on("/data/ps5-fg-menufps-60")  ? 60u
+                                                          : 0u;
     const uint64_t mv = g_mv_calls, fl = __atomic_load_n(&g_flip_seq, __ATOMIC_ACQUIRE);
     const uint64_t dmv = mv - g_menu_mv, dfl = fl - g_menu_fl;
     g_menu_mv = mv, g_menu_fl = fl;
     const bool on = fps && !g_stopped && g_mv_ready;
     const bool fast = menu_fps_step(&g_menu_st, on, dmv, dfl);
-    const bool retime = fast != g_menu_fast || (fast && fps != g_menu_fps);
+    const uint64_t vb = g_vblank_ticks;
+    const double hz = vb ? (double)g_tsc_hz / (double)vb : 0.0;
+    const uint64_t gvb = g_game_step == GT_STEP_STOCK ? game_vblanks(vb) : 0u;
+    const uint64_t mvb = menu_fps_vblanks(hz, fps, gvb);
+    const bool bypass = menu_fps_bypass_fg(fast, mvb, gvb);
+    const bool changed = fast != g_menu_fast || bypass != g_menu_bypass || (fast && fps != g_menu_fps);
     g_menu_fps = fps;
     if (fast != g_menu_fast)
     {
-        g_menu_fast = fast;
+        __atomic_store_n(&g_menu_fast, fast, __ATOMIC_RELEASE);
         g_menu_enters += fast;
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: menu frame rate -> %s (%u fps)\n",
-             fast ? "ON (in menu)" : "game mode", (unsigned)fps);
+        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: menu frame rate -> %s (%u fps%s)\n",
+             fast ? "ON (in menu)" : "game mode", (unsigned)menu_fps_display(fps, vb, gvb),
+             fast && bypass ? ", FG bypassed for native refresh" : "");
     }
-    if (retime)
-        g_period_ticks = live_period(g_gens, g_vblank_ticks);
+    if (bypass != g_menu_bypass)
+        __atomic_store_n(&g_menu_bypass, bypass, __ATOMIC_RELEASE);
+    if (changed)
+    {
+        g_vrr_grid = 0;
+        apply_live_pacing(g_game_want_gens, g_game_want_hold, g_game_want_hold_mode, g_game_want_hold_f5h, true);
+        g_real_ivl_ticks = g_period_ticks;
+    }
 #endif
 }
 static void adapt_poll(uint32_t want0)
@@ -1453,31 +1527,7 @@ static void poll_live_switches(void)
         __atomic_store_n(&g_f4j_adapt, false, __ATOMIC_RELEASE);
     }
 #endif
-    if (hold != g_hold2)
-    {
-        static bool f5h_was = false; /* F5h: the hold that ends was the fallback's */
-        const bool f5h = hold ? hold_f5h && !hold_mode : f5h_was;
-        f5h_was = hold && f5h;
-        g_hold2 = hold;
-        g_hold2_changes++;
-        g_period_ticks = live_period(want, g_vblank_ticks);
-        flog("/data/ps5-framegen-logs/ps5-worker.txt",
-             "live: 30 -> 60 at 120 Hz %s (each frame %u vblank%s, limiter %.2f fps base)%s\n", hold ? "ON" : "off",
-             hold ? 2u : 1u, hold ? "s" : "", g_period_ticks ? (double)g_tsc_hz / (double)g_period_ticks : 0.0,
-             f5h ? " - F5h: x4's fallback, not the Mode" : "");
-    }
-    if (want != g_gens)
-    {
-        const uint32_t was = g_gens;
-        g_period_ticks = live_period(want, g_vblank_ticks); /* never faster than the game's frame (game_fps_read) */
-        g_gens = want;
-        g_gens_changes++;
-        if (was == 0 && g_backend)
-            g_backend->Reset();
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: %u -> %u generated per real frame (limiter %llu ticks = %.2f fps base)\n",
-             was, want, (unsigned long long)g_period_ticks,
-             g_period_ticks ? (double)g_tsc_hz / (double)g_period_ticks : 0.0);
-    }
+    apply_live_pacing(want, hold, hold_mode, hold_f5h, false);
     /* the driver's two live switches (patch_driver_ps5flags.py): no suspend point per submission step, no
      * in-stream barrier per compute dispatch - A/B levers for the ~10 ms the game loses per frame (item 39) */
     {
@@ -1729,7 +1779,8 @@ static void label_counters_append(void)
          (unsigned long long)g_me_rewrites, (unsigned long long)g_me_blocks, (unsigned long long)g_me_mismatches,
          (unsigned long long)g_out_timeouts, (unsigned long long)g_forfeit_skips,
          (unsigned long long)g_torn_forfeit_skips, g_adapt_on ? (g_adapt.on ? "FLOOR" : "on") : "off",
-         (unsigned)g_adapt_floor, (unsigned long long)g_adapt_changes, (unsigned)g_menu_fps,
+         (unsigned)g_adapt_floor, (unsigned long long)g_adapt_changes,
+         (unsigned)menu_fps_display(g_menu_fps, g_vblank_ticks, g_game_step == GT_STEP_STOCK ? game_vblanks(g_vblank_ticks) : 0u),
          (unsigned long long)(0
 #if G6_MVVIEW
                               + g_menu_enters
@@ -2838,6 +2889,7 @@ static void direct_frame(const label_slot &f, uint64_t seq)
     if (f.label)
         (void)wait_label(f.label);
     raise_copy_flag(seq);
+    __atomic_store_n(&g_chain_gate, seq, __ATOMIC_RELEASE);
     const void *src = (const void *)(uintptr_t)game_buf(f.buf);
     g_direct_frames++;
     __atomic_store_n(&g_present_started, seq, __ATOMIC_RELEASE);
@@ -2856,6 +2908,7 @@ static void gpu_flip_frame(const label_slot &f, uint64_t seq)
     g_slots[seq % 3].state = SLOT_NONE;
     drain_presents();
     raise_copy_flag(seq);
+    __atomic_store_n(&g_chain_gate, seq, __ATOMIC_RELEASE);
     g_off_gpu_flips++;
     g_gen_made[0]++;
     g_real_only++;
@@ -3421,7 +3474,7 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
          * drain back to <= 1 so take_buffer() stops hitting guard_waits (+16.7 ms latency) on every frame. */
         {
             static int s_over_run = 0;
-            int64_t limit = (int64_t)g_gens + 1;
+            int64_t limit = __atomic_load_n(&g_menu_fast, __ATOMIC_ACQUIRE) ? 2 : (int64_t)g_gens + 1;
             const uint64_t w0 = tsc();
             int64_t p = vo_pending((int32_t)b);
 #if G6_FSR3
@@ -3510,14 +3563,11 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
             bool gpu_flip = want_gpu && g_off_prev_gpu;
             if (want_gpu && !gpu_flip)
             {
-                const uint64_t prev = g_flip_seq, w0 = tsc();
+                const uint64_t prev = g_flip_seq;
                 g_off_waits_present++;
-                while ((int64_t)(__atomic_load_n(&g_worker_done, __ATOMIC_ACQUIRE) - prev) < 0 &&
-                       TSC_NS(w0, tsc()) < 50000000ull && !g_stopped)
-                    usleep(200);
-                if (g_stopped) /* paused during the wait: as above, the game flips it itself */
-                    return ((fn6)g_orig_setflip)(a, b, c, d, e, f);
-                gpu_flip = (int64_t)(__atomic_load_n(&g_present_done, __ATOMIC_ACQUIRE) - prev) >= 0;
+                /* Non-blocking handoff: wait-free direct_frame covers any in-flight FG drain instead of stalling 50 ms. */
+                gpu_flip = (int64_t)(__atomic_load_n(&g_worker_done, __ATOMIC_ACQUIRE) - prev) >= 0 &&
+                           (int64_t)(__atomic_load_n(&g_present_done, __ATOMIC_ACQUIRE) - prev) >= 0;
             }
             uint32_t *const flush = sceAgcCbReleaseMem((void *)a, 45, 12, 1, 0, nullptr, 0, 0, 0, 1, 0, 0);
 #if G6_FSR4_F4
@@ -3714,6 +3764,7 @@ static void *frame_worker(void *arg)
             first = false;
             done = next;
             g_worker_done = done;
+            menu_fps_poll(); /* fast 100 ms menu/map transition check (cached switches, no stat syscalls) */
             if (tsc() >= next_poll)
             {
                 const uint64_t p0 = tsc();

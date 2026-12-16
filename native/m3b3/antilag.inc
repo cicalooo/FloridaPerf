@@ -62,6 +62,8 @@ static inline uint32_t al_read_label(void)
 
 static void antilag_on_gpu_done(uint32_t seq, uint64_t now)
 {
+    if (__atomic_load_n(&g_menu_fast, __ATOMIC_ACQUIRE))
+        return; /* ignore menu frames so 8.33 ms flips do not skew gameplay GPU EWMA */
     while (__atomic_exchange_n(&g_al_lock, 1u, __ATOMIC_ACQUIRE))
         __asm__ volatile("pause");
     if (g_al_last_gpu_seq != 0 && (uint64_t)seq == g_al_last_gpu_seq + 1 && now > g_al_last_gpu_tsc)
@@ -77,6 +79,12 @@ static void antilag_on_gpu_done(uint32_t seq, uint64_t now)
 
 static void antilag_on_flip_entry(uint64_t t_entry, uint64_t seq_prev, uint32_t label_entry, uint64_t due_flip)
 {
+    if (__atomic_load_n(&g_menu_fast, __ATOMIC_ACQUIRE))
+    {
+        g_al_slept_frame = false;
+        g_al_gpu_bound_sleep = false;
+        return;
+    }
     /* Measure pad_ENTER (before sleep!) -> flip_entry(N), so ren_cpu_ns never shrinks when we sleep */
     const uint64_t enter_t = __atomic_load_n(&g_al_last_enter_tsc, __ATOMIC_ACQUIRE);
     if (enter_t != 0 && t_entry >= enter_t)
@@ -111,7 +119,7 @@ static void antilag_on_pad_pre(int32_t handle, bool menu_open)
     const uint64_t now = tsc();
     g_al_last_sleep_us = 0;
 
-    if (!g_loop_ready || g_stopped || menu_open)
+    if (!g_loop_ready || g_stopped || menu_open || __atomic_load_n(&g_menu_fast, __ATOMIC_ACQUIRE))
     {
         __atomic_store_n(&g_al_last_enter_tsc, now, __ATOMIC_RELEASE);
         return;
