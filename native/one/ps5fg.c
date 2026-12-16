@@ -705,7 +705,7 @@ int main(void) {
     }
     /* a payload from an earlier send still waiting for the launch: this newer one replaces it (the game is closed,
      * checked above, so it has written nothing into the game yet) */
-    if (kill_named(ONE_PROC_NAME) > 0) {
+    if (kill_named(ONE_PROC_NAME) + kill_named(LEGACY_ONE_PROC_NAME) > 0) {
         usleep(300000);
         out("replaced an earlier payload that was waiting for the launch\n");
     }

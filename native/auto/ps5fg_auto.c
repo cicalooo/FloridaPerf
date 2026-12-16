@@ -268,7 +268,7 @@ static void take_auto_lock(void) {
         logf_("replaced the running launcher (pid %d)\n", (int)p);
     }
     /* any other launcher by name: one whose lock was overwritten or could not be verified */
-    if (kill_named(AUTO_PROC_NAME) > 0) {
+    if (kill_named(AUTO_PROC_NAME) + kill_named(LEGACY_AUTO_PROC_NAME) > 0) {
         usleep(300000);
         logf_("ended an older launcher found by name\n");
     }
@@ -286,7 +286,7 @@ static void take_auto_lock(void) {
             logf_("stopped the payload the old launcher had armed (pid %d)\n", (int)armed);
         }
         /* an armed payload found by name, with the game closed: it carries an older build */
-        if (find_game() <= 0 && kill_named(ONE_PROC_NAME) > 0) {
+        if (find_game() <= 0 && kill_named(ONE_PROC_NAME) + kill_named(LEGACY_ONE_PROC_NAME) > 0) {
             usleep(300000);
             (void)unlink(ARMED_LOCK);
             (void)unlink(AUTOARM_FLAG);

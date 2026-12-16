@@ -14,8 +14,10 @@
  * that list; a payload that never names itself does not appear there. The name is the main thread's, set the way
  * ps5-payload-dev's own payloads (ftpsrv) set it. A newer copy of a payload ends the older one by the same name, so
  * sending a new build replaces the running one without a console restart. */
-#define AUTO_PROC_NAME "auto-ps5-mvfg.elf" /* the auto-launcher */
-#define ONE_PROC_NAME "ps5-mvfg.elf"        /* the one payload, every variant */
+#define AUTO_PROC_NAME "FloridaPerf"       /* resident listener */
+#define ONE_PROC_NAME "FloridaPerf-arm"    /* armed injector (exits once module loads) */
+#define LEGACY_AUTO_PROC_NAME "auto-ps5-mvfg.elf"
+#define LEGACY_ONE_PROC_NAME "ps5-mvfg.elf"
 /* the listing's thread-name field holds 16 characters, so a longer name may be listed cut short: names are compared
  * on their first 16 (the two above still differ there) */
 #define PROC_NAME_CMP 16
