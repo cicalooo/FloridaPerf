@@ -65,6 +65,14 @@ static inline int32_t pm_restore_rate(bool fps60, uint64_t period, uint64_t vb)
     return (int32_t)(iv > 3 ? 2 : iv ? iv - 1 : 0);
 }
 
+/* does VideoOut's flip rate alone (rate + 1 vblanks a flip, 3 at the most) keep the game at its period? Then the hook's
+ * limiter may be left out while the game flips by itself. Not at 30 fps on 120 Hz (4 vblanks): the game, stepping 1/30 s
+ * a frame, would run at 40 - 1.33 x too fast. */
+static inline bool pm_rate_paces(int32_t rate, uint64_t period, uint64_t vb)
+{
+    return ((uint64_t)rate + 1) * vb + vb / 2 >= period;
+}
+
 /* a hold (hitch.inc): a real frame shown half a refresh or more after its due time - the interval since the real frame
  * before it against the limiter's period. Mode-independent: 30 -> 60 holds every image 2 refreshes and 40 -> 80 holds
  * them 1 then 2 by design, which the old ">= 1.5 refreshes between any two flips" counted as holds. */

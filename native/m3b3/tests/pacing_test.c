@@ -365,6 +365,17 @@ int main(void)
         CHECK(simulate(c30_120, 10000, 0.05, 0.85, &hold, &lag) && hold == 1 && lag < 4.0,
               "30->120 @ 120Hz: even 1 vb hold, bounded lag");
     }
+    /* the game's own flips (OFF, System UI): may the hook's limiter be left out? Only where the flip rate alone keeps
+     * the game at its frame: 30 fps at 120 Hz is 4 vblanks and the rates stop at 3 - without the limiter 40 fps at a
+     * 1/30 s step, the game 1.33 x too fast */
+    {
+        const uint64_t v120 = vb_for(119.88), v60 = vb_for(59.94);
+        CHECK(!pm_rate_paces(pm_restore_rate(false, 4 * v120, v120), 4 * v120, v120), "30 fps at 120 Hz needs the limiter");
+        CHECK(pm_rate_paces(pm_restore_rate(false, 3 * v120, v120), 3 * v120, v120), "40 fps at 120 Hz: rate 2 does it");
+        CHECK(pm_rate_paces(pm_restore_rate(false, 2 * v60, v60), 2 * v60, v60), "30 fps at 60 Hz: rate 1 does it");
+        CHECK(pm_rate_paces(0, v120, v120), "a free frame rate needs no limiter");
+        CHECK(!pm_rate_paces(0, 2 * v60, v60), "30 fps at 60 Hz with rate 0 needs the limiter");
+    }
     adapt_tests();
     printf("%s (%d failures)\n", g_fail ? "FAIL" : "PASS", g_fail);
     return g_fail ? 1 : 0;

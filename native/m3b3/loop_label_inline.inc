@@ -92,7 +92,6 @@ static uint64_t g_period_ticks = 53210004ull;   /* the base frame period; measur
 static uint64_t g_vblank_ticks = 26605002ull;   /* one vblank, measured */
 static volatile uint32_t g_gens = 1;            /* generated frames per real frame: 0..2 (F5d S6: 3, x4) */
 static int32_t g_refresh_rc = -99;              /* sceVideoOutWaitVblank's rc during the measurement */
-static int32_t g_rate_cur = -1;                 /* last SetFlipRate value written (-1 = unknown) */
 static uint64_t g_bp_waits = 0, g_bp_wait_ns = 0;        /* hook back-pressure */
 static uint64_t g_guard_waits = 0, g_guard_timeouts = 0; /* worker per-buffer guard */
 static uint64_t g_flip_retries = 0;
@@ -1669,7 +1668,6 @@ static void fg_pause(const char *why)
     g_loop_end_tsc = tsc();
     if (g_handle >= 0)
         g_rate_restore_rc = sceVideoOutSetFlipRate((int32_t)g_handle, g_game_flip_rate);
-    g_rate_cur = -1;
     write_counters(why);
 }
 
@@ -3076,18 +3074,14 @@ static int wf_begin(const label_slot &f, uint64_t seq, bool first, bool early, w
     if (!g_stopped)
     {
         /* Native hardware flip rate when MODE_OFF is in direct GPU flip passthrough (menu/overlay off);
-         * otherwise keep vblank rate 0 (or 1 during 30->60 hold) while we control flips. */
+         * otherwise keep vblank rate 0 (or 1 during 30->60 hold) while we control flips. Written on every frame, not
+         * only when ours changes: the game sets its own rate on this handle (fps-unlock leaves its three calls in), and
+         * that rate left in force holds every image 2-3 vblanks - the queue backs up and generated frames are dropped. */
         g_handle = (int64_t)h;
-        const int32_t want_rate = (f.gpu_flip && g_gens == 0 && !g_menu_fast) ? g_game_flip_rate
-                                  : g_hold2                                 ? 1
-                                                                            : 0;
-        if (want_rate != g_rate_cur)
-        {
-            g_rate_rc = sceVideoOutSetFlipRate(h, want_rate); /* 2 vblanks a flip while 30 -> 60 is held */
-            if (g_rate_rc == 0)
-                g_rate_cur = want_rate;
-            g_rate_calls++;
-        }
+        g_rate_rc = sceVideoOutSetFlipRate(h, (f.gpu_flip && g_gens == 0 && !g_menu_fast) ? g_game_flip_rate
+                                              : g_hold2                                 ? 1
+                                                                                        : 0);
+        g_rate_calls++;
     }
     {
         static uint32_t s_flip_arg_logs = 0;
@@ -3533,7 +3527,8 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
             prev_entry = now;
         }
         const bool native_pass = off_direct_ok() && g_off_prev_gpu && (g_gens == 0 || sys_ui_active()) && !g_menu_fast;
-        if (!native_pass && g_last_flip_tsc != 0)
+        const bool limit = !native_pass || !pm_rate_paces(g_game_flip_rate, g_period_ticks, g_vblank_ticks);
+        if (limit && g_last_flip_tsc != 0)
         {
             const uint64_t due = g_last_flip_tsc + g_period_ticks;
             if (now < due)
@@ -3559,7 +3554,7 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
                  * grid: 39.2 fps with 5 ms to spare). More than half a period late: start a new grid. */
                 g_last_flip_tsc = (now - due) < g_period_ticks / 2 ? due : now;
         }
-        else if (!native_pass)
+        else if (limit)
             g_last_flip_tsc = now;
         else
             g_last_flip_tsc = 0;
@@ -3911,7 +3906,6 @@ static void *frame_worker(void *arg)
                 g_last_flip_tsc = 0;
                 g_loop_end_tsc = 0;
                 g_arms++;
-                g_rate_cur = -1;
                 g_stopped = false;
                 idle_since = 0;
                 write_counters("armed (toggle on, or the display format matches again)");
