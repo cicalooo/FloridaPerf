@@ -19,14 +19,6 @@
 
 #include "menu_font.h"
 #include "menu_modes.h"
-/* F4z2 part B: the Series S rows (seriess_rows.h) and the own-choices file's reader / writer, shared with the payload.
- * The same path as gfxset.inc's "../one/seriess_build.h" (one copy of the rows in a build); a flat copy beside this
- * file is the fallback */
-#if __has_include("../one/gamegfx_file.h")
-#include "../one/gamegfx_file.h"
-#else
-#include "gamegfx_file.h"
-#endif
 /* F5f: the Fan row's values and switches, shared with the payload's rewrite loop (native/one/sensors.inc) */
 #if __has_include("../one/fan_switch.h")
 #include "../one/fan_switch.h"
@@ -55,8 +47,8 @@
 #define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
 #endif
 
-/* ---- the items: each one maps to /data/ps5-fg-* switches (menu.inc). Pages 0-2 and 4 build from MD_IT (pages
- * 5..11 are Game graphics from seriess_rows.h). Circle goes back a page, or closes the menu on the main page. ---- */
+/* ---- the items: each one maps to /data/ps5-fg-* switches (menu.inc). Pages 0-2 and 4 build from MD_IT.
+ * Circle goes back a page, or closes the menu on the main page. ---- */
 enum
 {
     IT_PRESET, /* the main page */
@@ -72,7 +64,6 @@ enum
     IT_ADAPT,    /* opt-in 40->80 adaptive fallback to 30->60 (/data/ps5-fg-adapt) */
     IT_MENUFPS,  /* pause/map menu refresh rate (OFF / 60 / 120) */
     IT_SAVE,     /* "Save as preset" */
-    IT_LIGHTGFX, /* game patches: Base PS5 lighter shadows (/data/ps5-fg-patch-lightgfx) */
     IT_OVERLAY,
     IT_BLUR,
     IT_SKIPINTRO,
@@ -87,12 +78,16 @@ enum
     IT_F4TAA,    /* upscaling, F4 builds only: Game TAA under FSR4 (/data/ps5-fg-fsr4-skip-taa) */
     IT_ULKEEP,   /* upscaling: the Upscaling picks kept across launches (/data/ps5-fg-upscale-keep) */
     IT_LODBIAS,  /* upscaling: the game's texture LOD bias (/data/ps5-fg-lodbias-auto) */
+    IT_GFXMODE,  /* upscaling: 2 graphics modes (PS5 MODE / PERFORMANCE, next launch) */
     IT_FOV,      /* game patches: Field of view (/data/ps5-fg-patch-fov-110 .. -140, next launch) */
     IT_WSTORY,   /* game patches: Story Mode Weather Fix (/data/ps5-fg-patch-weather-story, next launch) */
-    IT_GFXTAB,   /* upscaling: hidden Graphics Settings tab (/data/ps5-fg-patch-gfxtab, next launch) */
-    IT_GAMEGFX,  /* upscaling: -> the Game graphics page (page 5) */
     IT_FAN,      /* tuning: custom fan threshold, AUTO / 70..50 C (/data/ps5-fg-fan-<C>) */
     IT_COUNT
+};
+enum
+{
+    GFX_PS5 = 0,
+    GFX_PERF = 1
 };
 /* MODE_* comes from menu_modes.h: MODE_40_80 (default), MODE_30_60, MODE_40_120 (bonus 3x), MODE_30_120 (bonus 4x), MODE_OFF, MODE_OTHER */
 enum
@@ -189,10 +184,8 @@ static const char *const MD_UPS_STUCK_HELP =
     "OFF at the next launch: the render could not go back\nwhile the game runs. Restart the game to apply.";
 static const char *const MD_RENDER_OFF_HELP =
     "Upscaler OFF: the game renders as it launched. Pick\nGAME TAA above to change the render resolution.";
-/* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 upscaling; F4z2 part B: 5 Game graphics, 6 Shadows,
- * 7 Lighting, 8 Draw distance, 9 Effects and water (MD_GG, md_build_gg_pages); F4z3: 10 Textures, 11 Post and more
- * (the full list: reached only with /data/ps5-fg-patch-gamegfx-full) */
-#define MD_PAGES 12
+/* 0 main, 1 tuning, 2 game patches, 3 unused, 4 upscaling */
+#define MD_PAGES 5
 #define MD_MAX_ITEMS 10 /* rows on a page, at most (F4r: the upscaling page's ninth, 72 px a row; the merge of v0.9: the game patches page's tenth in F4 builds, 64 px a row) */
 #define MD_MAX_VALS 16
 struct md_item
@@ -214,7 +207,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"☀", "Color & contrast", 4, {"OFF", "SUBTLE", "VIVID", "CINEMA"},
      "Vibrance & highlight-safe contrast in the RCAS pass.\nApplies at once in HDR (free when RCAS is on)."},
     {"☰", "Tuning", 0, {}, "HUD masks, Anti-Lag, adaptive 30→60 fallback, menu\nfps, fan curve - and saving your own preset."},
-    {"⚙", "Patches", 0, {}, "Shadows, overlay, blur, intro logos, weather, FOV,\nand auto-launch patches. Built in."},
+    {"⚙", "Patches", 0, {}, "Stats overlay, blur, intro logos, weather, FOV,\nand auto-launch patches. Built in."},
     {"▣", "HUD", 3, {"DETECT", "ALWAYS", "SOFT", "OTHER"}, ""},
     {"▦", "UI masks", 3, {"ON", "OFF", "SHOW"},
      "ON: the game’s own UI layer keeps all HUD and subtitles\nsharp. OFF: the HUD setting above. SHOW tints it."},
@@ -225,8 +218,6 @@ static const md_item MD_IT[IT_COUNT] = {
     {"▦", "Menus frame rate", 3, {"OFF", "60", "120"},
      "Pause & map menus: stops frame generation and lets the\nmenu run cleanly at 60 or 120 Hz. Applies at once."},
     {"✚", "Save as preset", 0, {}, ""},
-    {"☀", "Lighter shadows", 2, {"ON", "OFF"},
-     "ON (default): trims heavy shadows for 40 fps headroom\non Base PS5. OFF: game’s own shadows. Next launch."},
     {"▤", "Overlay", 2, {"OFF", "ON"},
      "FloridaPerf Stats card under the top-left HUD:\nfps, 1% low, frametime graph, temps, fan & power."},
     {"≈", "Motion blur", 2, {"ON", "OFF"}, "OFF (default): no blur smearing the generated frames.\nApplies at the next launch."},
@@ -238,7 +229,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "With the auto-launcher ELF. OFF: launches run without\nframe generation until it is started again."},
     {"◷", "Render resolution", 3, {"1440P", "1080P", "720P"},
      "Upscaled to 1440p HDR on Base PS5: 1080P balances fps\nand clarity, 720P maximizes headroom. At once."},
-    {"▦", "Upscaling", 0, {}, "FSR4 / Game TAA upscaler, render resolution, texture\nLOD, and Game graphics tuning (1440p HDR)."},
+    {"▦", "Upscaling", 0, {}, "FSR4 / Game TAA upscaler, render resolution,\ngraphics mode (PS5 / Performance), and texture LOD."},
     {"✦", "Upscaler", MD_UPS_PICK, {}, ""},
     {"⚡", "Anti-Lag", 2, {"OFF", "ON"},
      "Paces controller input just before GPU/frame deadlines\n(-11 to -20 ms latency, no FPS drop). Applies at once."},
@@ -252,14 +243,12 @@ static const md_item MD_IT[IT_COUNT] = {
      "ON: upscaling picks return at launch without manual\nswitching."},
     {"◈", "Texture detail", 2, {"OFF", "AUTO"},
      "The game’s own texture LOD bias. AUTO keeps textures\ncrisp for the chosen render resolution. At once."},
+    {"▦", "Graphics", 2, {"PS5 MODE", "PERFORMANCE"},
+     "PS5 MODE: stock PS5 graphics. PERFORMANCE: lowered\nsettings for Base PS5 headroom. Applies next launch."},
     {"◉", "Field of view", 5, {"OFF", "110 %", "120 %", "130 %", "140 %"},
      "Wider third-person camera field of view.\nFirst person unchanged. Applies at the next launch."},
     {"☀", "Story weather", 2, {"OFF", "ON"},
      "Matches season to the story chapter instead of winter.\nNext launch; disables Dynamic weather."},
-    {"☰", "Graphics menu", 2, {"OFF", "ON"},
-     "Reveals the hidden Graphics tab in Settings.\nApplies at the next launch."},
-    {"▦", "Game graphics", 0, {},
-     "Lower individual graphics settings for Base PS5\nheadroom. Applies at the next launch."},
     {"≋", "Fan", FAN_NVALS, {"AUTO", "70°C", "65°C", "60°C", "55°C", "50°C"},
      "Lower: the fan spins up earlier - cooler and louder.\nAUTO: console default (77 C)."},
 };
@@ -326,7 +315,7 @@ struct md_state
     bool rcas_f4 = false;  /* FSR4 chain active: Sharpness & Color drive FSR4 RCAS */
     int f4s_gen = 0;       /* FSR3 status for Generator row help (F4S_MS_*) */
 };
-/* pages 0-2 and 4..11: rows built at run time (page 3 unused) */
+/* pages 0-2 and 4: rows built at run time (page 3 unused) */
 static md_item g_md_rows[MD_PAGES][MD_MAX_ITEMS];
 static int g_md_rowid[MD_PAGES][MD_MAX_ITEMS];
 static volatile int g_md_rcount[MD_PAGES] = {};
@@ -403,14 +392,13 @@ static void md_build_pages(const md_state &s)
 {
     static const int MAIN[] = {IT_PRESET, IT_MODE, IT_GEN, IT_RCAS, IT_COLOR, IT_TUNING, IT_UPSCALE, IT_PATCHES};
     static const int TUNING[] = {IT_HUD, IT_UIMASK, IT_SCENE, IT_ANTILAG, IT_ADAPT, IT_MENUFPS, IT_FAN, IT_SAVE};
-    static const int PATCHES[] = {IT_LIGHTGFX, IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_WEATHER, IT_WSTORY, IT_FOV, IT_AUTO};
+    static const int PATCHES[] = {IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_WEATHER, IT_WSTORY, IT_FOV, IT_AUTO};
     int up[MD_MAX_ITEMS], m = 0;
     up[m++] = IT_UPSCALER;
     if (s.render_top >= 0)
         up[m++] = IT_RENDER, up[m++] = IT_LODBIAS;
+    up[m++] = IT_GFXMODE;
     up[m++] = IT_ULKEEP;
-    up[m++] = IT_GFXTAB;
-    up[m++] = IT_GAMEGFX;
     if (G6_FSR4_F4 && m < MD_MAX_ITEMS)
         up[m++] = IT_F4TAA;
     md_page_set(0, MAIN, (int)(sizeof(MAIN) / sizeof(MAIN[0])), s);
@@ -427,574 +415,9 @@ static inline int md_row_of(int page, int id)
     return -1;
 }
 
-/* ---- F4z2 part B: the Game graphics pages (ps5-fsr4-lite THIET-KE-F4Z2-SERIES-S.md v2 B5; critique 2 M1, M5, M6,
- * n8-n12). Page 5: Game graphics OFF / ON (/data/ps5-fg-patch-gamegfx), Graphics preset GAME / SERIES S / SERIES S LOW
- * (patch-seriess / patch-seriess-low), the four pages, Reset own choices. Pages 6-9: a row for each member of
- * seriess_rows.h on that page; its choices are PRESET (no own line: the preset's value, or the game's with no preset),
- * GAME (an own line at the game's own value: kept whatever the preset) and the row's values below the game's - lower
- * only (owner decision 6; the sun shadow's one choice is MEDIUM, the cheapest: C1). Nothing here reads the console:
- * menu.inc fills md_gg (the switches, the piece's words, the game's values from gfxset.inc's ss_game, the current values
- * from the settings manager) and keeps the own choices; menu_test.cpp drives every state. Help: two lines, each within
- * MD_W - 2 * MD_L = 848 px of MF_HELP (the help draws two). ---- */
-static float md_text_w(int font, const char *s, float sp); /* below */
-#define MD_GG 5
-#define MD_GG_NPAGES 7 /* F4z3 (THIET-KE-F4Z3 7.1): page 5 and its six pages (10, 11: the full list) */
-#define MD_GG_NSUB 6
-#define MD_GG_NSUB_V2 4 /* the pages without the full list */
-static const char *const MD_GG_TITLES[MD_GG_NPAGES] = {"GAME GRAPHICS", "SHADOWS",  "LIGHTING",     "DRAW DISTANCE",
-                                                       "EFFECTS AND WATER", "TEXTURES", "POST AND MORE"};
-static const char *const MD_GG_SUBS[MD_GG_NSUB] = {"Shadows", "Lighting", "Draw distance", "Effects and water",
-                                                   "Textures", "Post and more"};
-static const char *const MD_GG_ICONS[MD_GG_NPAGES] = {"▦", "☀", "✦", "⇥", "≈", "▦", "≈"};
-#define MD_GG_NPRESETS 4
-static const char *const MD_GG_PRESETS[MD_GG_NPRESETS] = {"GAME", "SERIES X", "SERIES S", "SERIES S LOW"};
-/* the preset row's index -> seriess.inc's level and SERIES X (the files: patch-seriesx / -seriess / -seriess-low) */
-static inline int md_gg_level(int preset)
-{
-    return preset == 2 ? 1 : preset == 3 ? 2 : 0;
-}
-enum
-{
-    MD_GG_ID_ON = 1000, /* page 5's rows in g_md_rowid */
-    MD_GG_ID_PRESET,
-    MD_GG_ID_SUB, /* + 0..5: opens page 6 + k */
-    MD_GG_ID_RESET = MD_GG_ID_SUB + MD_GG_NSUB, /* 1008 (F4z3: SUB + 4 would be the Textures row) */
-    MD_GG_ID_BIT = 1100, /* + bit: a member's row on pages 6-11 */
-};
-/* what the page knows, by priority (md_gg_state) */
-enum
-{
-    MD_GG_S_OFF,     /* /data/ps5-fg-patch-seriess-off */
-    MD_GG_S_GGOFF,   /* Game graphics OFF */
-    MD_GG_S_PRO,     /* a PS5 Pro (or a console not known) without patch-seriess-pro: nothing is written */
-    MD_GG_S_BIG,     /* the file is over GG_MAX_BYTES: not used, not written */
-    MD_GG_S_SKIPPED, /* a switch was on as this launch started, but the piece is not in (critique 2 M6.3) */
-    MD_GG_S_NEXT,    /* turned on in this session: the piece goes in at the next launch */
-    MD_GG_S_RUNS0,   /* in, but the game's start-up has not passed it: nothing read */
-    MD_GG_S_NORMAL,
-};
-/* read twice a second by the worker (menu.inc mgg_poll), compared whole: zero it before filling */
-struct md_gg_live
-{
-    bool off;   /* /data/ps5-fg-patch-seriess-off */
-    bool allow; /* a base PS5, or /data/ps5-fg-patch-seriess-pro (seriess.inc ss_wanted) */
-    bool installed; /* [SS_SLOT_ROWS] == SS_ROWS_MAGIC or SS3_ROWS_MAGIC */
-    int ver;        /* F4z3: 2 the 45-row piece, 3 the 99-row one (the full list) */
-    bool tab_ok;    /* [SS_SLOT_TAB] in the data padding and readable (M11): tab_kind / tab_val are this launch's */
-    uint32_t runs;  /* [SS_SLOT_RUNS] */
-    ss_bits mask;   /* [SS_SLOT_MASK] / F4z3 [SS3_MASK]: the bits written */
-    ss_bits game_known, now_known;
-    uint8_t tab_kind[SS3_NROWS]; /* by bit: this launch's row (kind = op * 2 + bool) */
-    uint32_t tab_val[SS3_NROWS];
-    uint32_t game[SS3_NROWS]; /* the game's own value (ss_game: the first pass's OLD; M1) */
-    uint32_t now[SS3_NROWS];  /* [SS_SLOT_MGR] + gfx_off: what runs now (L13) */
-};
-struct md_gg
-{
-    bool on;    /* the menu's Game graphics row (patch-gamegfx) */
-    int preset; /* the menu's Graphics preset row: 0 GAME, 1 SERIES X, 2 SERIES S, 3 SERIES S LOW */
-    ss_bits pick_set; /* the own choices, as the menu writes the file */
-    uint32_t pick[SS3_NROWS];
-    /* F4z3, as this launch started: the full list (patch-gamegfx + patch-gamegfx-full), its tier B rows
-     * (test-gamegfx-untested), the fuse's leave (no tripped file, a baseline), Motion blur / lens flares off */
-    bool full, untested, up_ok, noblur, nolensflare;
-    /* as this launch started (menu.inc, before the menu writes anything) */
-    bool on_start;  /* gamegfx */
-    bool any_start; /* gamegfx, seriess or seriess-low, without -off: the piece should be in */
-    bool lightgfx;  /* Lighter shadows at this launch (patches.inc's rule): two rows held */
-    bool gfxtab;    /* the game's Graphics Settings tab at this launch (patch-gfxtab) */
-    bool keytest;   /* /data/ps5-fg-test-preset-key-s: every row only notes (seriess.inc n4) */
-    ss_bits skip;   /* /data/ps5-fg-seriess-skip.txt's bits */
-    bool file_big;  /* /data/ps5-fg-game-graphics.txt over GG_MAX_BYTES */
-    md_gg_live live;
-};
-/* what the pad needs of a row of pages 5-9 (menu.inc gg_pad) */
-struct md_gg_row
-{
-    int bit;                   /* pages 6-9: the member's bit; -1 on page 5 */
-    int nopt;                  /* the choices a press steps through */
-    uint32_t opt[MD_MAX_VALS]; /* choice k's value; k = 0 is PRESET (no own line) */
-};
-static md_gg_row g_md_ggr[MD_GG_NPAGES][MD_MAX_ITEMS];
-static int g_md_gg_val[MD_PAGES][MD_MAX_ITEMS]; /* the value each row of pages 5-11 shows (menu.inc's md_view.vals) */
-static char g_md_gg_vtxt[SS3_NROWS][SS_MAX_CHOICES][16]; /* the choices in capitals ("LOW", "0.5") */
-static char g_md_gg_help[2][MD_GG_NPAGES * MD_MAX_ITEMS][224]; /* two sets: the menu thread may still draw the last one */
-static int g_md_gg_hset = 0;
-
-static const char *const MD_GG_OFF_HELP = "OFF (/data/ps5-fg-patch-seriess-off).\nRemove that file to use this page (next launch).";
-static const char *const MD_GG_GGOFF_HELP = "Turn Game graphics ON and start the game again:\nthe game’s values are read as it starts.";
-static const char *const MD_GG_RUNS0_HELP =
-    "The game’s start-up did not pass the hook this launch:\nnothing read, nothing changed (ps5-gfxset.txt).";
-static const char *const MD_GG_PRO_LINE = "A Pro keeps the game’s values (patch-seriess-pro).";
-static const char *const MD_GG_BIG_LINE = "Over 32 KiB: /data/ps5-fg-game-graphics.txt not used.";
-static const char *const MD_GG_SKIPPED_LINE = "Not installed at this launch: see ps5-fg-loader.txt";
-static const char *const MD_GG_NEXT_LINE = "ON from the next launch.";
-static const char *const MD_GG_ON_HELP[8] = {
-    "", /* MD_GG_S_OFF: MD_GG_OFF_HELP */
-    "OFF: the game keeps its own values. ON: they are read\nas it starts; the four pages below lower them. Next launch.",
-    "ON, but a PS5 Pro keeps the game’s values:\n/data/ps5-fg-patch-seriess-pro allows changes.",
-    "ON, but /data/ps5-fg-game-graphics.txt is over\n32 KiB: not used, not written. Make it shorter.",
-    "Not installed at this launch: see ps5-fg-loader.txt\n(/data/ps5-framegen-logs). Tried again next launch.",
-    "ON from the next launch: the game’s values are read\nas it starts; the four pages below lower them.",
-    "", /* MD_GG_S_RUNS0: MD_GG_RUNS0_HELP */
-    "ON: the game’s values were read as it started (Game:\non each row). Your choices: /data/ps5-fg-game-graphics.txt."};
-/* F4z3 (6): with the full list the two "four pages" sentences say "the pages" */
-static const char *const MD_GG_ON_HELP_FULL1 =
-    "OFF: the game keeps its own values. ON: they are read\nas it starts; the pages below lower them. Next launch.";
-static const char *const MD_GG_ON_HELP_FULL5 =
-    "ON from the next launch: the game’s values are read\nas it starts; the pages below lower them.";
-static const char *const MD_GG_PRESET_HELP[MD_GG_NPRESETS] = {
-    "GAME: the game’s own PS5 values. SERIES X / S: its Xbox\nvalues where this console’s are higher. Next launch.",
-    "The game’s own Xbox Series X values: 10 rows lower,\n2 raised (with the fuse). Applies at the next launch.",
-    "The game’s own Xbox Series S values wherever this\nconsole’s are higher. Applies at the next launch.",
-    "One step under Series S: shorter draw distance, simpler\nshadows and effects. Applies at the next launch."};
-static const char *const MD_GG_PRESET_X_OFF_HELP =
-    "SERIES X: its 2 raised rows are off (the fuse tripped\nor no baseline yet): only its 10 lower rows apply.";
-static const char *const MD_GG_PRESET_PRO_HELP = "A PS5 Pro keeps the game’s values:\n/data/ps5-fg-patch-seriess-pro allows changes.";
-/* a row's second line */
-static const char *const MD_GG_L2_NEXT = "Applies at the next launch.";
-static const char *const MD_GG_L2_CHILD = "Applies at the next launch. Not proven on this console.";
-static const char *const MD_GG_L2_TAB = "Next launch here; at once in the game’s Graphics tab.";
-static const char *const MD_GG_L2_SUN = "MEDIUM is the cheapest (1280); LOW is 1536.";
-static const char *const MD_GG_L2_KEPT = "Kept: the game’s own value is already lower.";
-static const char *const MD_GG_L2_BACK = "The game changed it back; again at the next launch.";
-static const char *const MD_GG_L2_LOWEST = "The game’s own value is already the lowest.";
-static const char *const MD_GG_L2_NOTYET = "Not offered yet: not measured on a PS5.";
-static const char *const MD_GG_L2_HELD = "/data/ps5-fg-patch-lightgfx-off lets this row work.";
-/* F4z3 (7.2 / 7.3) */
-static const char *const MD_GG_L2_LOWER = "Lower only. From the next launch.";
-static const char *const MD_GG_L2_LENS = "A higher number is a smaller lens flare buffer.";
-static const char *const MD_GG_L2_UNTESTED = "Untested: no reader of this setting found in the PS5 game.";
-static const char *const MD_GG_L2_LOWEST_UP = "The game’s own value is already the cheapest.";
-static const char *const MD_GG_L2_KEPT_UP = "Kept: the game’s own value is already cheaper.";
-static const char *const MD_GG_L2_V2 = "The full list starts at the next launch.";
-static const char *const MD_GG_L2_NOBLUR = "Motion blur is OFF (its patch): this row does nothing.";
-static const char *const MD_GG_L2_NOLENS = "Lens flares are OFF (their patch): this row does nothing.";
-/* the flags of the next launch's plan (seriess.inc: the same files) */
-static inline unsigned md_gg_flags(const md_gg &g)
-{
-    return (g.full ? SS_F_FULL : 0u) | (g.full && g.untested ? SS_F_UNTESTED : 0u) | (g.up_ok ? SS_F_UP_OK : 0u);
-}
-/* a row the pages show and the menu writes: manual, its tier on (the full list's pages only with it) */
-static inline bool md_gg_row_shown(const md_gg &g, const ss_row *r)
-{
-    return r->page >= 1 && r->page <= MD_GG_NSUB && (r->page <= MD_GG_NSUB_V2 || g.full) &&
-           (r->bit < SS_NROWS ? true : ss_row_offered(r, md_gg_flags(g) & (SS_F_FULL | SS_F_UNTESTED)) != 0);
-}
-
-static int md_gg_state(const md_gg &g)
-{
-    if (g.live.off)
-        return MD_GG_S_OFF;
-    if (!g.on)
-        return MD_GG_S_GGOFF;
-    if (!g.live.allow)
-        return MD_GG_S_PRO;
-    if (g.file_big)
-        return MD_GG_S_BIG;
-    if (!g.live.installed)
-        return g.any_start ? MD_GG_S_SKIPPED : MD_GG_S_NEXT;
-    if (!g.live.runs)
-        return MD_GG_S_RUNS0;
-    return MD_GG_S_NORMAL;
-}
-static int md_gg_bit_of(const char *name)
-{
-    for (int i = 0; i < SS3_NROWS; i++)
-        if (strcmp(k_ss_rows[i].name, name) == 0)
-            return k_ss_rows[i].bit;
-    return -1;
-}
-/* the rows the game's Graphics Settings tab does not have (gfxtab.inc: gfxrows.json's titled rows are every page row but these) */
-static bool md_gg_in_tab(int bit) /* F4z3: the full list's rows are not in the tab either */
-{
-    if (bit < 0 || bit >= SS_NROWS)
-        return false;
-    return bit != md_gg_bit_of("SsroSampleCount") && bit != md_gg_bit_of("SmallCullThreshold") &&
-           bit != md_gg_bit_of("ImposterQuality");
-}
-static bool md_gg_known(const ss_bits &known, int bit)
-{
-    return bit >= 0 && bit < 128 && ss_bit_get(&known, (unsigned)bit);
-}
-/* a value as the help says it: LOW..ULTRA, OFF / ON, a choice of the row, else the number */
-static void md_gg_vname(char *b, size_t n, const ss_row *r, uint32_t v)
-{
-    static const char *const Q[4] = {"LOW", "MEDIUM", "HIGH", "ULTRA"};
-    const char *c = gg_choice_text(r, v);
-    if (r->type == SS_T_QUALITY && v <= 3)
-        snprintf(b, n, "%s", Q[v]);
-    else if (r->type == SS_T_BOOL && v <= 1)
-        snprintf(b, n, "%s", v ? "ON" : "OFF");
-    else if (c)
-    {
-        size_t k = 0;
-        for (; c[k] && k + 1 < n; k++)
-            b[k] = c[k] >= 'a' && c[k] <= 'z' ? (char)(c[k] - 32) : c[k];
-        b[k] = 0;
-    }
-    else if (r->type == SS_T_FLOAT)
-    {
-        float f;
-        memcpy(&f, &v, 4);
-        snprintf(b, n, "%g", (double)f);
-    }
-    else
-        snprintf(b, n, "%u", v);
-}
-/* the choices a row offers (names[] / vals[], [0] = PRESET): GAME when the game's value is one of the row's, then
- * each value below it (lower only; non-negative floats compare as their bits); the sun shadow: MEDIUM unless the
- * game's is MEDIUM. The game's value not known: every choice (M1); outside the row's range: none. *lower: a value
- * below the game's is offered. */
-static int md_gg_options(const md_gg &g, const ss_row *r, const char **names, uint32_t *vals, bool *lower)
-{
-    int n = 0;
-    names[n] = "PRESET", vals[n++] = 0;
-    *lower = false;
-    if (!r->manual)
-        return n;
-    const bool gk = md_gg_known(g.live.game_known, r->bit);
-    const uint32_t gv = gk ? g.live.game[r->bit] : 0;
-    if (gk && gv > r->max)
-        return n;
-    const bool sun = (r->kind >> 1) == SS_OP_SET; /* its own line sets MEDIUM: GAME cannot be written (C1) */
-    if (gk && !sun && gg_choice_text(r, gv))
-        names[n] = "GAME", vals[n++] = gv;
-    for (int c = 0; c < r->nchoices && c < SS_MAX_CHOICES && n < MD_MAX_VALS - 1; c++)
-    {
-        const uint32_t cv = r->choice_val[c];
-        /* F4z3 (7.2): a "dir up" row (a higher number is cheaper) offers the values above the game's */
-        const bool take = !gk ? true : sun ? cv != gv : r->dir_up ? cv > gv : cv < gv;
-        if (!take)
-            continue;
-        names[n] = g_md_gg_vtxt[r->bit][c], vals[n++] = cv;
-        *lower = *lower || gk;
-    }
-    return n;
-}
-/* the plan of the next launch for a row (the switches and own choices as the menu has them now) */
-static uint8_t md_gg_plan(const md_gg &g, const ss_row *r, uint32_t *v)
-{
-    ss_own own[SS3_NROWS];
-    int n = 0;
-    for (int b = 0; g.on && b < SS3_NROWS; b++)
-        if (ss_bit_get(&g.pick_set, (unsigned)b))
-            own[n].bit = (uint8_t)b, own[n].value = g.pick[b], n++;
-    return ss_row_plan_ex(r, md_gg_level(g.preset), g.preset == 1, md_gg_flags(g), own, n, &g.skip,
-                          g.live.allow && !g.keytest, v);
-}
-/* a member's row: its item, the pad's data, the value shown, and its help into h */
-static void md_gg_member(const md_gg &g, int state, const ss_row *r, md_item &it, md_gg_row &gr, int &val, char *h,
-                         size_t hn)
-{
-    const char *names[MD_MAX_VALS];
-    uint32_t vals[MD_MAX_VALS];
-    bool lower = false;
-    const int n = md_gg_options(g, r, names, vals, &lower);
-    it = md_item{};
-    it.icon = MD_GG_ICONS[r->page];
-    it.label = r->label;
-    it.nvals = n;
-    for (int j = 0; j < MD_MAX_VALS; j++)
-        it.vals[j] = j < n ? names[j] : "";
-    gr.bit = r->bit, gr.nopt = n;
-    for (int j = 0; j < MD_MAX_VALS; j++)
-        gr.opt[j] = j < n ? vals[j] : 0;
-    val = 0;
-    if (ss_bit_get(&g.pick_set, r->bit))
-    {
-        val = n; /* shown only: a value the row does not offer now (the file's, at or above the game's) */
-        for (int j = 1; j < n; j++)
-            if (vals[j] == g.pick[r->bit])
-                val = j;
-        if (val == n)
-        {
-            const char *c = nullptr;
-            for (int k = 0; k < r->nchoices && k < SS_MAX_CHOICES; k++)
-                if (r->choice_val[k] == g.pick[r->bit])
-                    c = g_md_gg_vtxt[r->bit][k];
-            it.vals[n] = c ? c : "?";
-        }
-    }
-    /* line 1: the game's value and the current one - the first form that fits 848 px (a value far outside its
-     * range prints as a long number) */
-    const bool gk = md_gg_known(g.live.game_known, r->bit), nk = md_gg_known(g.live.now_known, r->bit);
-    char gv[24] = "", nv[24] = "", l1[112] = "", held[48] = "";
-    if (gk)
-        md_gg_vname(gv, sizeof(gv), r, g.live.game[r->bit]);
-    if (nk)
-        md_gg_vname(nv, sizeof(nv), r, g.live.now[r->bit]);
-    const int held_medium = md_gg_bit_of("DirectionalShadowQuality"), held_low = md_gg_bit_of("VolumetricsLightingQuality");
-    const bool is_held = g.lightgfx && (r->bit == held_medium || r->bit == held_low); /* L11 */
-    if (is_held)
-        snprintf(held, sizeof(held), " Held at %s by Lighter shadows.", r->bit == held_medium ? "MEDIUM" : "LOW");
-    for (int form = 0; form < 3; form++)
-    {
-        if (form == 0 && nk)
-            snprintf(l1, sizeof(l1), "Game: %s. Now: %s.%s", gk ? gv : "not known yet", nv, held);
-        else if (form <= 1)
-            snprintf(l1, sizeof(l1), "Game: %s.%s", gk ? gv : "not known yet", held);
-        else
-            snprintf(l1, sizeof(l1), "%s", is_held ? held + 1 : "Game: ?");
-        if (md_text_w(MF_HELP, l1, 0.f) <= (float)(MD_W - 2 * MD_L))
-            break;
-    }
-    const char *full = nullptr, *l2 = nullptr;
-    char l2b[96];
-    if (state == MD_GG_S_OFF)
-        it.greyed = true, full = MD_GG_OFF_HELP;
-    else if (state == MD_GG_S_GGOFF)
-        it.greyed = true, full = MD_GG_GGOFF_HELP;
-    else if (state == MD_GG_S_PRO)
-        it.greyed = true, l2 = MD_GG_PRO_LINE;
-    else if (state == MD_GG_S_BIG)
-        it.greyed = true, l2 = MD_GG_BIG_LINE;
-    else if (!r->manual) /* small_cull_threshold (N12) */
-        it.greyed = true, l2 = MD_GG_L2_NOTYET;
-    else if (r->bit >= SS_NROWS && g.live.installed && g.live.ver == 2) /* F4z3 (7.2): the 45-row piece runs */
-        it.greyed = true, l2 = MD_GG_L2_V2;
-    else if (g.noblur && (r->bit == (uint8_t)md_gg_bit_of("MotionBlurLimit") || r->bit == (uint8_t)md_gg_bit_of("MotionBlurScale")))
-        it.greyed = true, l2 = MD_GG_L2_NOBLUR;
-    else if (g.nolensflare && r->bit == (uint8_t)md_gg_bit_of("LensFlaresScreenResDivExponent"))
-        it.greyed = true, l2 = MD_GG_L2_NOLENS;
-    else if (is_held) /* L11: the renderer reads the constants */
-        it.greyed = true, l2 = MD_GG_L2_HELD;
-    else if (state == MD_GG_S_SKIPPED)
-        l2 = MD_GG_SKIPPED_LINE;
-    else if (state == MD_GG_S_NEXT)
-        l2 = MD_GG_NEXT_LINE;
-    else if (state == MD_GG_S_RUNS0)
-        full = MD_GG_RUNS0_HELP;
-    else if (gk && g.live.game[r->bit] > r->max) /* n10: the piece leaves it alone */
-    {
-        it.greyed = true;
-        snprintf(l2b, sizeof(l2b), "The game’s value %u is outside %s: left alone.", g.live.game[r->bit],
-                 r->type == SS_T_QUALITY ? "0..3" : r->type == SS_T_BOOL ? "0..1" : "its range");
-        l2 = l2b;
-    }
-    else if (gk && !lower)
-        it.greyed = true, l2 = r->dir_up ? MD_GG_L2_LOWEST_UP : MD_GG_L2_LOWEST;
-    else
-    {
-        /* M6.2: this launch's row against the next launch's; then what the piece did with it */
-        uint32_t wv;
-        const uint8_t wk = md_gg_plan(g, r, &wv), wop = (uint8_t)(wk >> 1);
-        const uint8_t lop = (uint8_t)(g.live.tab_kind[r->bit] >> 1);
-        const uint32_t lv = g.live.tab_val[r->bit];
-        const bool written = ss_bit_get(&g.live.mask, r->bit);
-        const bool lrow = !g.live.tab_ok || r->bit < (g.live.ver == 3 ? SS3_NROWS : SS_NROWS); /* in this launch's table */
-        if (g.live.tab_ok && lrow && (lop != (wop ? wop : SS_OP_NOTE) || (wop > SS_OP_NOTE && lv != wv)))
-            l2 = MD_GG_L2_NEXT;
-        else if (wop == SS_OP_RAISE && !written && gk && wv < g.live.game[r->bit])
-            l2 = MD_GG_L2_KEPT_UP; /* a "dir up" choice at or below the game's own: nothing to raise */
-        else if (wop > SS_OP_NOTE && wop != SS_OP_RAISE && !written && gk && wv > g.live.game[r->bit])
-            l2 = MD_GG_L2_KEPT; /* a choice at or above the game's own: nothing to lower */
-        else if (wop > SS_OP_NOTE && written && nk &&
-                 !(wop == SS_OP_LOWER ? g.live.now[r->bit] <= wv : wop == SS_OP_RAISE ? g.live.now[r->bit] >= wv
-                   : wop == SS_OP_SET ? g.live.now[r->bit] == wv : true))
-            l2 = MD_GG_L2_BACK;
-    }
-    if (!full && !l2) /* nothing to say about this row: what a change does */
-    {
-        const ss_row *pr = r->parent != SS_NO_BIT ? ss_row_by_bit(r->parent) : nullptr;
-        if ((r->kind >> 1) == SS_OP_SET)
-            l2 = MD_GG_L2_SUN;
-        else if (r->tier == SS_TIER_B) /* F4z3 (7.3) */
-            l2 = MD_GG_L2_UNTESTED;
-        else if (r->bit == (uint8_t)md_gg_bit_of("LensFlaresScreenResDivExponent"))
-            l2 = MD_GG_L2_LENS;
-        else if (r->page > MD_GG_NSUB_V2)
-            l2 = MD_GG_L2_LOWER;
-        else if (g.gfxtab && md_gg_in_tab(r->bit))
-            l2 = MD_GG_L2_TAB;
-        else if (pr && md_gg_known(g.live.game_known, pr->bit) && g.live.game[pr->bit] != 4u) /* M5 */
-            l2 = MD_GG_L2_CHILD;
-        else
-            l2 = MD_GG_L2_NEXT;
-    }
-    if (full)
-        snprintf(h, hn, "%s", full);
-    else
-        snprintf(h, hn, "%s\n%s", l1, l2);
-}
-/* pages 5-9 from what the page knows (menu.inc: under the pad lock, like md_build_pages) */
-static void md_build_gg_pages(const md_gg &g)
-{
-    static bool texts = false;
-    if (!texts) /* the choices in capitals, once */
-    {
-        for (int i = 0; i < SS3_NROWS; i++)
-            for (int c = 0; c < k_ss_rows[i].nchoices && c < SS_MAX_CHOICES; c++)
-            {
-                const char *s = k_ss_rows[i].choice[c];
-                char *d = g_md_gg_vtxt[k_ss_rows[i].bit][c];
-                size_t k = 0;
-                for (; s && s[k] && k + 1 < sizeof(g_md_gg_vtxt[0][0]); k++)
-                    d[k] = s[k] >= 'a' && s[k] <= 'z' ? (char)(s[k] - 32) : s[k];
-                d[k] = 0;
-            }
-        texts = true;
-    }
-    g_md_gg_hset ^= 1;
-    char(*const hb)[224] = g_md_gg_help[g_md_gg_hset];
-    const int state = md_gg_state(g);
-    const size_t HN = sizeof(g_md_gg_help[0][0]);
-    /* pages 6-11 first: page 5's rows count their own choices */
-    int own_on[MD_GG_NSUB] = {}, rows_on[MD_GG_NSUB] = {}, written_on[MD_GG_NSUB] = {};
-    for (int sp = 1; sp <= MD_GG_NSUB; sp++)
-    {
-        const int page = MD_GG + sp;
-        int n = 0;
-        for (int i = 0; i < SS3_NROWS && n < MD_MAX_ITEMS; i++)
-        {
-            const ss_row *r = &k_ss_rows[i];
-            if (r->page != sp || !md_gg_row_shown(g, r))
-                continue;
-            md_gg_member(g, state, r, g_md_rows[page][n], g_md_ggr[sp][n], g_md_gg_val[page][n],
-                         hb[sp * MD_MAX_ITEMS + n], HN);
-            g_md_rows[page][n].help = hb[sp * MD_MAX_ITEMS + n];
-            g_md_rowid[page][n] = MD_GG_ID_BIT + r->bit;
-            own_on[sp - 1] += ss_bit_get(&g.pick_set, r->bit);
-            written_on[sp - 1] += ss_bit_get(&g.live.mask, r->bit);
-            rows_on[sp - 1]++;
-            n++;
-        }
-        g_md_rcount[page] = n;
-    }
-    /* page 5 */
-    int n = 0, nown = 0;
-    for (int i = 0; i < SS3_NROWS; i++) /* the rows shown (Reset takes only theirs) */
-        nown += md_gg_row_shown(g, &k_ss_rows[i]) && ss_bit_get(&g.pick_set, k_ss_rows[i].bit);
-    auto add = [&](int id, const char *icon, const char *label, int nv, const char *const *vals, int val) -> md_item & {
-        md_item &it = g_md_rows[MD_GG][n];
-        it = md_item{};
-        it.icon = icon, it.label = label, it.nvals = nv;
-        for (int j = 0; j < MD_MAX_VALS; j++)
-            it.vals[j] = j < nv ? vals[j] : "";
-        it.help = hb[n];
-        g_md_ggr[0][n].bit = -1, g_md_ggr[0][n].nopt = nv;
-        g_md_gg_val[MD_GG][n] = val;
-        g_md_rowid[MD_GG][n] = id;
-        n++;
-        return it;
-    };
-    static const char *const ONOFF[2] = {"OFF", "ON"};
-    {
-        md_item &it = add(MD_GG_ID_ON, MD_GG_ICONS[0], "Game graphics", 2, ONOFF, g.on ? 1 : 0);
-        it.greyed = state == MD_GG_S_OFF;
-        snprintf(hb[n - 1], HN, "%s",
-                 state == MD_GG_S_OFF     ? MD_GG_OFF_HELP
-                 : state == MD_GG_S_RUNS0 ? MD_GG_RUNS0_HELP
-                 : g.full && state == 1   ? MD_GG_ON_HELP_FULL1
-                 : g.full && state == 5   ? MD_GG_ON_HELP_FULL5
-                                          : MD_GG_ON_HELP[state]);
-    }
-    {
-        const int p = g.preset >= 0 && g.preset < MD_GG_NPRESETS ? g.preset : 0;
-        md_item &it = add(MD_GG_ID_PRESET, "★", "Graphics preset", MD_GG_NPRESETS, MD_GG_PRESETS, p);
-        it.greyed = g.live.off || !g.live.allow; /* n10: not greyed with Game graphics OFF - the preset is its own */
-        snprintf(hb[n - 1], HN, "%s",
-                 g.live.off      ? MD_GG_OFF_HELP
-                 : !g.live.allow ? MD_GG_PRESET_PRO_HELP
-                 : p == 1 && !g.up_ok ? MD_GG_PRESET_X_OFF_HELP
-                                      : MD_GG_PRESET_HELP[p]);
-    }
-    static const char *const SHORT[8] = {
-        "OFF (/data/ps5-fg-patch-seriess-off).", "Game graphics is OFF: every row greyed.", MD_GG_PRO_LINE,
-        MD_GG_BIG_LINE, MD_GG_SKIPPED_LINE, MD_GG_NEXT_LINE, "The game’s start-up did not pass the hook this launch.",
-        ""};
-    for (int k = 0; k < (g.full ? MD_GG_NSUB : MD_GG_NSUB_V2); k++)
-    {
-        md_item &it = add(MD_GG_ID_SUB + k, MD_GG_ICONS[1 + k], MD_GG_SUBS[k], 0, nullptr, 0);
-        if (k >= MD_GG_NSUB_V2) /* F4z3 (7.3): the full list's two pages */
-        {
-            it.greyed = g.live.installed && g.live.ver == 2;
-            snprintf(hb[n - 1], HN, "%s\n%s",
-                     k == MD_GG_NSUB_V2 ? "Texture limits and streaming." : "Motion blur shape, lens flares and test rows.",
-                     it.greyed ? MD_GG_L2_V2 : MD_GG_L2_LOWER);
-            continue;
-        }
-        char l2[96];
-        if (state == MD_GG_S_NORMAL)
-            snprintf(l2, sizeof(l2), "Written at this launch: %d of %d rows.", written_on[k], rows_on[k]);
-        else
-            snprintf(l2, sizeof(l2), "%s", SHORT[state]);
-        snprintf(hb[n - 1], HN, "Own choices here: %d of %d rows.\n%s", own_on[k], rows_on[k], l2);
-    }
-    {
-        md_item &it = add(MD_GG_ID_RESET, "↻", "Reset own choices", 0, nullptr, 0);
-        it.greyed = g.live.off || g.file_big || !nown;
-        if (g.live.off)
-            snprintf(hb[n - 1], HN, "%s", MD_GG_OFF_HELP);
-        else if (g.file_big)
-            snprintf(hb[n - 1], HN, "/data/ps5-fg-game-graphics.txt is over 32 KiB:\nnot used, not written. Make it shorter.");
-        else if (!nown)
-            snprintf(hb[n - 1], HN, "%s", g.full ? "No own choices in /data/ps5-fg-game-graphics.txt.\nPick values on the pages above."
-                                                 : "No own choices in /data/ps5-fg-game-graphics.txt.\nPick values on the four pages above.");
-        else
-            snprintf(hb[n - 1], HN, "Takes the %d own choice%s out of the file; its other\nlines stay. Applies at the next launch.",
-                     nown, nown == 1 ? "" : "s");
-    }
-    g_md_rcount[MD_GG] = n;
-}
-/* Circle on pages 5-9: the page it goes back to, and the row there (*row; -1: the first). Page 5 -> Upscaling's Game
- * graphics row, 6-9 -> the page 5 row that opened them. -1: not a Game graphics page. */
-static int md_gg_back(int page, int *row)
-{
-    if (page == MD_GG)
-        return *row = md_row_of(4, IT_GAMEGFX), 4;
-    if (page > MD_GG && page < MD_GG + MD_GG_NPAGES)
-        return *row = md_row_of(MD_GG, MD_GG_ID_SUB + page - MD_GG - 1), MD_GG;
-    return -1;
-}
-/* left / right (d -1 / +1) on a value row of pages 5-9, in memory (menu.inc's pad; the worker writes the switches, the
- * menu thread the file): 0 nothing, 1 a switch row changed (Game graphics, Graphics preset), 2 an own choice changed.
- * A greyed row or one with a single value changes nothing; from a value shown only, an end of the list. */
-static int md_gg_pick(md_gg &g, int page, int row, int d)
-{
-    if (page < MD_GG || page >= MD_GG + MD_GG_NPAGES || row < 0 || row >= g_md_rcount[page] || !d)
-        return 0;
-    const md_item &it = g_md_rows[page][row];
-    const int n = it.nvals, cur = g_md_gg_val[page][row], id = g_md_rowid[page][row];
-    if (n < 2 || it.greyed)
-        return 0;
-    const int next = cur < 0 || cur >= n ? (d > 0 ? 0 : n - 1) : (cur + n + d) % n;
-    if (id == MD_GG_ID_ON)
-        return g.on = next == 1, 1;
-    if (id == MD_GG_ID_PRESET)
-        return g.preset = next, 1;
-    const int bit = id - MD_GG_ID_BIT;
-    if (bit < 0 || bit >= SS3_NROWS)
-        return 0;
-    if (next == 0) /* PRESET: no own line */
-        ss_bit_clr(&g.pick_set, (unsigned)bit);
-    else
-        ss_bit_set(&g.pick_set, (unsigned)bit), g.pick[bit] = g_md_ggr[page - MD_GG][row].opt[next];
-    return 2;
-}
-/* Cross (or right) on an action row of page 5: 2 Reset own choices done (in memory), 3 go to page *to (a page row);
- * 0 nothing */
-static int md_gg_action(md_gg &g, int page, int row, bool cross, int *to)
-{
-    if (page != MD_GG || row < 0 || row >= g_md_rcount[page] || g_md_rows[page][row].nvals)
-        return 0;
-    const int id = g_md_rowid[page][row];
-    if (id >= MD_GG_ID_SUB && id < MD_GG_ID_SUB + MD_GG_NSUB)
-        return *to = MD_GG + 1 + id - MD_GG_ID_SUB, 3;
-    if (id == MD_GG_ID_RESET && cross && !g_md_rows[page][row].greyed)
-    {
-        ss_bits keep = {}; /* the rows shown lose their choices (B5; F4z3 6: a tier switched off keeps its own) */
-        for (int b = 0; b < SS3_NROWS; b++)
-            if (!md_gg_row_shown(g, &k_ss_rows[b]) && ss_bit_get(&g.pick_set, k_ss_rows[b].bit))
-                ss_bit_set(&keep, k_ss_rows[b].bit);
-        g.pick_set = keep;
-        return 2;
-    }
-    return 0;
-}
 struct md_view
 {
-    int page; /* 0 the main page, 1 tuning, 2 game patches, 3 your XML patches, 4 upscaling, 5..11 Game graphics */
+    int page; /* 0 the main page, 1 tuning, 2 game patches, 3 unused, 4 upscaling */
     int sel;
     int vals[MD_MAX_ITEMS]; /* the page's values, a row each */
     int real_fps, gen_fps;  /* < 0: still measuring */
@@ -1317,11 +740,10 @@ static void md_render(uint16_t *cv, const md_view &v)
         md_text(cv, MF_STAT, ux, uy, ulab, is_f4 ? MD_ACCENT : MD_MUTED, 1.5f);
     }
     md_text(cv, MF_SUB, L + 2, MD_INSET + 140,
-            v.page >= MD_GG && v.page < MD_GG + MD_GG_NPAGES ? MD_GG_TITLES[v.page - MD_GG]
-            : v.page == 4                                    ? "UPSCALING"
-            : v.page == 2                                    ? "PATCHES"
-            : v.page == 1                                    ? "TUNING"
-                                                             : "120 HZ · HDR",
+            v.page == 4   ? "UPSCALING"
+            : v.page == 2 ? "PATCHES"
+            : v.page == 1 ? "TUNING"
+                          : "120 HZ · HDR",
             MD_MUTED, 4.f);
 
     {

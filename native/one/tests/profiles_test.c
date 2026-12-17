@@ -106,8 +106,8 @@ int main(void) {
     CHECK(current_mm_mode() == MODE_40_80, "default profile maps to MODE_40_80");
     CHECK(has("ps5-fg-fsr3") && has("ps5-fg-hudalways") && has("ps5-fg-patch-120hz") &&
               has("ps5-fg-patch-fps-40") && has("ps5-fg-late") && has("ps5-fg-noadapt") &&
-              has("ps5-fg-upscaler-fsr4") && has("ps5-fg-render-1080") && has("ps5-fg-patch-lightgfx") &&
-              has("ps5-fg-patch-skipintro"),
+              has("ps5-fg-upscaler-fsr4") && has("ps5-fg-render-1080") && has("ps5-fg-patch-seriess") &&
+              has("ps5-fg-patch-lightgfx") && has("ps5-fg-patch-skipintro"),
           "perf-40-80 switches set");
     g_out[0] = 0;
     fg_profiles(BASE_1270);
@@ -146,6 +146,12 @@ int main(void) {
         CHECK(current_mm_mode() == want_modes[i].mode, "profile maps to expected MODE_*");
         CHECK(has("ps5-fg-fsr3") && has("ps5-fg-hudalways") && has("ps5-fg-patch-120hz"),
               "profile sets fsr3, hudalways, 120hz");
+        if (strcmp(want_modes[i].id, "quality-30-60") == 0)
+            CHECK(has("ps5-fg-patch-lightgfx-off") && !has("ps5-fg-patch-seriess") && !has("ps5-fg-patch-lightgfx"),
+                  "quality-30-60 uses PS5 Mode stock graphics");
+        else
+            CHECK(has("ps5-fg-patch-seriess") && has("ps5-fg-patch-lightgfx") && !has("ps5-fg-patch-lightgfx-off"),
+                  "performance/smooth/bonus profiles use lowered Performance graphics");
     }
 
     fresh("mode round-trip across mm_on -> mm_mode");

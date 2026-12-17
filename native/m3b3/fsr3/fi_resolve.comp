@@ -803,7 +803,17 @@ void main()
             }
         }
     }
-    if (fill_fix() && hole && hasPrevDepth && !mvCorruptPrv && !exitBand)
+    bool holeFixed = false;
+    if (hole && car_road() && !exitX && hasPrevDepth && !mvCorruptPrv &&
+        dot(dmB0.xy, dmB0.xy) > 16.0 &&
+        zA0 > zB0 * 0.85 - 0.10 && zA0 < zB0 * 1.18 + 0.15)
+    {
+        mGame = mix(dmA0.xy, dmB0.xy, t);
+        m2 = dot(mGame, mGame);
+        zP = 0.5 * (zA0 + zB0);
+        holeFixed = true;
+    }
+    if (fill_fix() && hole && !holeFixed && hasPrevDepth && !mvCorruptPrv && !exitBand)
     {
         vec2 m = dmA0.xy;
         bool inside = true;
@@ -847,8 +857,7 @@ void main()
      * own road at o (same depth, any distance) gives the motion - mixed by t, the point at o at time t is between the
      * two (B's alone lagged: the road speeds up toward the bottom) - and then B's sample is used. Never in 5R's exit
      * band (exitX): its motion is carried past the screen's edge there, and the owner signed that band off. */
-    bool holeFixed = false;
-    if (aOwn)
+    if (aOwn || holeFixed)
     {
     }
     else if (hole && car_road() && !exitX)
@@ -939,8 +948,8 @@ void main()
             visA = false;
             velRejA = true;
         }
-        if (fill_fix() && visA && (!aOwn || exitBand) && !mvCorruptPrv && m2 > 16.0 &&
-            length(dmA.xy - mRef) > 0.35 * sqrt(r2) + 8.0)
+        if (fill_fix() && visA && !mvCorruptPrv && m2 > 16.0 &&
+            length(dmA.xy - mRef) > min(0.24 * sqrt(r2) + 6.0, 26.0))
         {
             visA = false;
             velRejA = true;
@@ -952,7 +961,7 @@ void main()
          * texels at any field size (the top of this file) */
         if (fill_fix() && exitBand && !velRejA && !mvCorruptPrv && m2 > 16.0)
         {
-            const float lim = 0.35 * sqrt(r2) + 8.0;
+            const float lim = min(0.24 * sqrt(r2) + 6.0, 26.0);
             bool other = length(dmA.xy - mRef) > lim;
             for (int k = 0; k < 4 && !other; ++k)
             {
@@ -965,10 +974,14 @@ void main()
                 velRejA = true;
             }
         }
-        if (visA && zP > 3.0)
+        if (visA && zP > 1.2)
         {
-            float nMaxA = max_cardinal_prev(ra, dmA.z, hiM);
-            haloA = to_z(nMaxA) <= zP * 0.88 - 0.08;
+            float nMaxA1 = max_cardinal_prev(ra, dmA.z, hiM);
+            float nMaxA2 = max(max(texelFetch(dmPrev, ivec2(min(ra.x + 2, hiM.x), ra.y), 0).z,
+                                   texelFetch(dmPrev, ivec2(max(ra.x - 2, 0), ra.y), 0).z),
+                               max(texelFetch(dmPrev, ivec2(ra.x, min(ra.y + 2, hiM.y)), 0).z,
+                                   texelFetch(dmPrev, ivec2(ra.x, max(ra.y - 2, 0)), 0).z));
+            haloA = (to_z(nMaxA1) <= zP * 0.90 - 0.08) || (to_z(nMaxA2) <= zP * 0.85 - 0.10);
         }
     }
 
@@ -985,16 +998,23 @@ void main()
         /* TEST 5S (PR #145, car_road()): B's sample on the screen-stationary car while o moves with the road - the same
          * velocity check as A's; it drew a dark line of the bumper's underside on the road under it */
         if (car_road() && m2 > 64.0 && dot(dmB0.xy, mGame) > 0.25 * m2 && dot(dmB.xy, mGame) < 0.20 * m2)
-            visB = false;
-        if (fill_fix() && visB && m2 > 16.0 && length(dmB.xy - mGame) > 0.25 * sqrt(m2) + 6.0)
         {
             visB = false;
             mvRejB = true;
         }
-        if (visB && zP > 3.0)
+        if (fill_fix() && visB && m2 > 16.0 && length(dmB.xy - mGame) > min(0.20 * sqrt(m2) + 5.0, 22.0))
         {
-            float nMaxB = max_cardinal_curr(rb, dmB.z, hiM);
-            haloB = to_z(nMaxB) <= zP * 0.88 - 0.08;
+            visB = false;
+            mvRejB = true;
+        }
+        if (visB && zP > 1.2)
+        {
+            float nMaxB1 = max_cardinal_curr(rb, dmB.z, hiM);
+            float nMaxB2 = max(max(texelFetch(dmCurr, ivec2(min(rb.x + 2, hiM.x), rb.y), 0).z,
+                                   texelFetch(dmCurr, ivec2(max(rb.x - 2, 0), rb.y), 0).z),
+                               max(texelFetch(dmCurr, ivec2(rb.x, min(rb.y + 2, hiM.y)), 0).z,
+                                   texelFetch(dmCurr, ivec2(rb.x, max(rb.y - 2, 0)), 0).z));
+            haloB = (to_z(nMaxB1) <= zP * 0.90 - 0.08) || (to_z(nMaxB2) <= zP * 0.85 - 0.10);
         }
     }
 
@@ -1153,9 +1173,16 @@ void main()
         tHeld = err > tol && err > du;
     }
 
-    float blendThr = is_10bit() ? 20.0 : 24.0;
-    float snapThr  = is_10bit() ? 44.0 : 52.0;
-    float ofMaxDiff = is_10bit() ? 9.0 : 12.0;
+    float wallStill = is_10bit() ? 10.0 : 16.0;
+    float ghostJump = is_10bit() ? 18.0 : 28.0;
+    if (visB && !visA && haloB && du < wallStill && max3(abs(cB - u0)) > ghostJump)
+        visB = false;
+    else if (visA && !visB && haloA && du < wallStill && max3(abs(cA - u0)) > ghostJump)
+        visA = false;
+
+    float blendThr = is_10bit() ? 11.0 : 22.0;
+    float snapThr  = is_10bit() ? 24.0 : 48.0;
+    float ofMaxDiff = is_10bit() ? 6.0 : 12.0;
 
     vec3 outRgb;
     float shadeK = 1.0;  /* TEST 5S car_road(): how much of the re-lit colour (the bottom band's fade at its sides) */
@@ -1224,10 +1251,11 @@ void main()
             // only fuse OF when the surface is depth-continuous at o, qAof, and qBof (or pure sky > 500 m).
             float zSpread0 = max(to_z(dmA0.w), to_z(dmB0.w));
             bool silhouette0 = (zP < 400.0) && (zSpread0 > zP * 1.30 + 1.5);
-            if ((pc.flags & 256u) == 0u && !silhouette0 && dw > blendThr + 6.0 && zP > 10.0)
+            if ((pc.flags & 256u) == 0u && !silhouette0 && m2 < 900.0 && dw > blendThr + 6.0 && zP > 10.0)
             {
                 vec2 mOF = textureLod(ofField, clamp(c * invFsz, vec2(0.002), vec2(0.998)), 0.0).xy * 8.0;
-                if (dot(mOF, mOF) > 1.0 && length(mOF - mGame) > 3.0)
+                if (dot(mOF, mOF) > 1.0 && length(mOF - mGame) > 3.0 &&
+                    length(mOF - mGame) < 0.50 * sqrt(m2) + 24.0)
                 {
                     vec2 qAof = c + t * mOF;
                     vec2 qBof = c - (1.0 - t) * mOF;
@@ -1317,7 +1345,7 @@ void main()
             float zB = to_z(texelFetch(dmCurr, to_m720(qB, hiM), 0).z);
             float dBu = max3(abs(cB - u0));
             bool shadowHold = inA && zP < 24.0 && m2 > 16.0 && du < 24.0 && dBu > 18.0 && du < 0.45 * dBu && sameSurfO;
-            bool okB = !mvRejB && ((zB > zP * 0.90 - 0.1) || (zP > 150.0 && zB > 150.0));
+            bool okB = !mvRejB && !haloB && ((zB > zP * 0.90 - 0.1) || (zP > 150.0 && zB > 150.0));
             outRgb = ((!shadowHold || car_road()) && okB) ? cB : holdCol;
             if (car_road() && okB && shadowHold)
                 shadeW = 1.0; /* TEST 5S: B's warp re-lit, not the real frames */
@@ -1333,7 +1361,7 @@ void main()
              * took it back - the bumper is barely nearer than the road behind it - and pasted a copy of the plate and
              * bumper onto the road under a hard horizontal edge. Rejected by velocity stays rejected: hold o. */
             float zA = to_z(dmA.z);
-            bool okA = !velRejA && ((zA > zP * 0.90 - 0.1) || (zP > 150.0 && zA > 150.0));
+            bool okA = !velRejA && !haloA && ((zA > zP * 0.90 - 0.1) || (zP > 150.0 && zA > 150.0));
             outRgb = okA ? cA : holdCol;
             dbg = okA ? 11 : 12;
         }

@@ -92,6 +92,7 @@ static uint64_t g_period_ticks = 53210004ull;   /* the base frame period; measur
 static uint64_t g_vblank_ticks = 26605002ull;   /* one vblank, measured */
 static volatile uint32_t g_gens = 1;            /* generated frames per real frame: 0..2 (F5d S6: 3, x4) */
 static int32_t g_refresh_rc = -99;              /* sceVideoOutWaitVblank's rc during the measurement */
+static int32_t g_rate_cur = -1;                 /* last SetFlipRate value written (-1 = unknown) */
 static uint64_t g_bp_waits = 0, g_bp_wait_ns = 0;        /* hook back-pressure */
 static uint64_t g_guard_waits = 0, g_guard_timeouts = 0; /* worker per-buffer guard */
 static uint64_t g_flip_retries = 0;
@@ -1190,14 +1191,27 @@ static uint32_t f5d_poll(bool ok, uint32_t want, uint32_t n_max)
     }
 }
 #endif
-/* Apply gameplay (or menu-bypassed) hold + generated count and retime the limiter through one path. */
+static inline bool sys_ui_active(void)
+{
+    if (!__atomic_load_n(&g_sys_ui_open, __ATOMIC_ACQUIRE))
+        return false;
+    const uint64_t until = __atomic_load_n(&g_sys_ui_until, __ATOMIC_ACQUIRE);
+    if (until != 0 && tsc() >= until)
+    {
+        __atomic_store_n(&g_sys_ui_open, false, __ATOMIC_RELEASE);
+        return false;
+    }
+    return true;
+}
+
+/* Apply gameplay (or menu-bypassed / System-UI-bypassed) hold + generated count and retime the limiter through one path. */
 static void apply_live_pacing(uint32_t want, bool hold, bool hold_mode, bool hold_f5h, bool force_retime)
 {
     g_game_want_gens = want;
     g_game_want_hold = hold;
     g_game_want_hold_mode = hold_mode;
     g_game_want_hold_f5h = hold_f5h;
-    const bool bypass = __atomic_load_n(&g_menu_bypass, __ATOMIC_ACQUIRE);
+    const bool bypass = __atomic_load_n(&g_menu_bypass, __ATOMIC_ACQUIRE) || sys_ui_active();
     const uint32_t eff_want = bypass ? 0u : want;
     const bool eff_hold = bypass ? false : hold;
     bool retimed = false;
@@ -1242,8 +1256,22 @@ static uint32_t menu_fps_display(uint32_t fps, uint64_t vb, uint64_t gvb)
 static void menu_fps_poll(void)
 {
 #if G6_MVVIEW
+    static bool s_sys_ui_prev = false;
+    static uint32_t s_sys_ui_logs = 0;
+    const bool sys_ui = sys_ui_active();
+    const bool sys_changed = sys_ui != s_sys_ui_prev;
+    if (sys_changed)
+    {
+        s_sys_ui_prev = sys_ui;
+        if (s_sys_ui_logs++ < 10u)
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "live: sys UI -> %s (direct flips %s)\n",
+                 sys_ui ? "open (Create/PS)" : "closed", sys_ui ? "on" : "restored");
+        g_vrr_grid = 0;
+        apply_live_pacing(g_game_want_gens, g_game_want_hold, g_game_want_hold_mode, g_game_want_hold_f5h, true);
+        g_real_ivl_ticks = g_period_ticks;
+    }
     const uint64_t now = tsc();
-    if (g_menu_next_poll != 0 && now < g_menu_next_poll)
+    if (!sys_changed && g_menu_next_poll != 0 && now < g_menu_next_poll)
         return;
     g_menu_next_poll = now + NS_TO_TSC((uint64_t)MENU_POLL_MS * 1000000ull);
     const uint32_t fps = sw_on("/data/ps5-fg-menufps-120") ? MENU_FPS_REFRESH
@@ -1641,6 +1669,7 @@ static void fg_pause(const char *why)
     g_loop_end_tsc = tsc();
     if (g_handle >= 0)
         g_rate_restore_rc = sceVideoOutSetFlipRate((int32_t)g_handle, g_game_flip_rate);
+    g_rate_cur = -1;
     write_counters(why);
 }
 
@@ -3018,8 +3047,23 @@ static int wf_begin(const label_slot &f, uint64_t seq, bool first, bool early, w
     {
         /* every vblank on the handle while we run (the hook holds the game at its base rate) */
         g_handle = (int64_t)h;
-        g_rate_rc = sceVideoOutSetFlipRate(h, g_hold2 ? 1 : 0); /* 2 vblanks a flip while 30 -> 60 is held */
-        g_rate_calls++;
+        const int32_t want_rate = g_hold2 ? 1 : 0;
+        if (want_rate != g_rate_cur)
+        {
+            g_rate_rc = sceVideoOutSetFlipRate(h, want_rate); /* 2 vblanks a flip while 30 -> 60 is held */
+            if (g_rate_rc == 0)
+                g_rate_cur = want_rate;
+            g_rate_calls++;
+        }
+    }
+    {
+        static uint32_t s_flip_arg_logs = 0;
+        if (s_flip_arg_logs < 3u)
+        {
+            s_flip_arg_logs++;
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "flip args #%u: buf=%llu mode=%llu arg=%llu\n",
+                 s_flip_arg_logs, (unsigned long long)f.buf, (unsigned long long)f.mode, (unsigned long long)f.arg);
+        }
     }
     if (f.gpu_flip)
     {
@@ -3396,6 +3440,10 @@ static bool off_direct_ok(void)
     if (f4v_wants_copy())
         return false; /* F4v: a screenshot is armed - the next frames go out of our copy, where show() takes one */
 #endif
+    /* Pass the game's own DCB flip cleanly when PS5 System UI / Create (Share) is active so system capture sees the live frame. */
+    if (sys_ui_active())
+        return g_off_direct && __atomic_load_n(&g_capture_left, __ATOMIC_ACQUIRE) <= 0 &&
+               __atomic_load_n(&g_ui_real_left, __ATOMIC_ACQUIRE) <= 0;
     /* the status banner (menu.inc menu_note) is drawn only into our copied frames, and "FRAME GEN ON" waits for the
      * frame rates the present thread measures: copies while it shows */
     return g_off_direct && g_gens == 0 && !g_hold2 && !g_menu_open && !menu_stats_on() && !menu_note_on() &&
@@ -3576,7 +3624,17 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
             {
                 const uint64_t prev = g_flip_seq;
                 g_off_waits_present++;
-                /* Non-blocking handoff: wait-free direct_frame covers any in-flight FG drain instead of stalling 50 ms. */
+                if (sys_ui_active())
+                {
+                    /* Wait up to 20 ms for in-flight worker/present work so the very first Create/Share frame flips directly via AGC. */
+                    const uint64_t w0 = tsc();
+                    while (((int64_t)(__atomic_load_n(&g_worker_done, __ATOMIC_ACQUIRE) - prev) < 0 ||
+                            (int64_t)(__atomic_load_n(&g_present_done, __ATOMIC_ACQUIRE) - prev) < 0) &&
+                           TSC_NS(w0, tsc()) < 20000000ull && !g_stopped)
+                        usleep(200);
+                    if (g_stopped)
+                        return ((fn6)g_orig_setflip)(a, b, c, d, e, f);
+                }
                 gpu_flip = (int64_t)(__atomic_load_n(&g_worker_done, __ATOMIC_ACQUIRE) - prev) >= 0 &&
                            (int64_t)(__atomic_load_n(&g_present_done, __ATOMIC_ACQUIRE) - prev) >= 0;
             }
@@ -3807,6 +3865,7 @@ static void *frame_worker(void *arg)
                 g_last_flip_tsc = 0;
                 g_loop_end_tsc = 0;
                 g_arms++;
+                g_rate_cur = -1;
                 g_stopped = false;
                 idle_since = 0;
                 write_counters("armed (toggle on, or the display format matches again)");
