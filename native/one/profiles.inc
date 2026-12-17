@@ -1,15 +1,14 @@
 /* profiles.inc - FloridaPerf settings profiles: named sets of /data/ps5-fg-* switches (Base PS5 · 120 Hz HDR).
  *
- * Clean install applies perf-40-80 (40->80 2x FG, FSR3, HDR-safe HUD ALWAYS, LATE timing, 1080p -> 1440p).
- * Consoles with existing menu settings are left untouched. Requests via /data/ps5-fg-profile-<id> apply on demand.
- * Included by ps5fg.c after patches.inc. */
+ * Clean install applies perf-60plus (60FPS+, 2x FSR3 FG, FSR4.1 LITE 1080p -> 1440p, Performance graphics, 70C fan,
+ * Story weather fix, FloridaPerf Stats overlay). Consoles with existing settings are left untouched. */
 #ifndef FG_PROFILE_ROOT
 #define FG_PROFILE_ROOT "/data"
 #endif
 #ifndef FG_PROFILE_MARK
 #define FG_PROFILE_MARK "/data/ps5-framegen-logs/ps5-fg-profile.txt"
 #endif
-#define FG_PROFILE_MAX_ON 24
+#define FG_PROFILE_MAX_ON 32
 struct fg_profile {
     const char *id;    /* /data/ps5-fg-profile-<id> */
     const char *title; /* for the log */
@@ -37,14 +36,17 @@ static const struct fg_profile FG_PROFILES[] = {
     {"perf-60plus", "60FPS+ Performance (default, Base PS5 120 Hz HDR)", GP_MODEL_UNKNOWN, 0u,
      {"fsr3", "gens1", "f4-fg", "patch-fps-unlock", "patch-120hz", "hudalways", "antilag", "late", "noadapt",
       "upscaler-taa", "upscaler-fsr4", "fsr4-skip-taa", "render-1080", "upscale-keep", "lodbias-auto",
-      "menufps-120", "patch-noblur", "patch-seriess", "patch-lightgfx", "patch-skipintro", "patch-closefix", NULL}},
+      "menufps-120", "patch-noblur", "patch-seriess", "patch-lightgfx", "patch-skipintro", "patch-closefix",
+      "fan-70", "patch-weather-story", "stats", NULL}},
     {"smooth-60", "60FPS Smooth (1080p Performance, steady 30->60)", GP_MODEL_UNKNOWN, 0u,
      {"fsr3", "gens1", "f4-fg", "fps30", "patch-120hz", "hudalways", "antilag", "late",
       "upscaler-taa", "upscaler-fsr4", "fsr4-skip-taa", "render-1080", "upscale-keep", "lodbias-auto",
-      "menufps-120", "patch-noblur", "patch-seriess", "patch-lightgfx", "patch-skipintro", "patch-closefix", NULL}},
+      "menufps-120", "patch-noblur", "patch-seriess", "patch-lightgfx", "patch-skipintro", "patch-closefix",
+      "fan-70", "patch-weather-story", NULL}},
     {"ps5-60", "60FPS PS5 Mode (native 1440p, stock PS5 graphics)", GP_MODEL_UNKNOWN, 0u,
      {"fsr3", "gens1", "f4-fg", "fps30", "patch-120hz", "hudalways", "antilag", "late",
-      "menufps-120", "patch-noblur", "patch-lightgfx-off", "patch-skipintro", "patch-closefix", NULL}},
+      "menufps-120", "patch-noblur", "patch-lightgfx-off", "patch-skipintro", "patch-closefix",
+      "fan-70", "patch-weather-story", NULL}},
 };
 #define FG_PROFILE_N (sizeof(FG_PROFILES) / sizeof(FG_PROFILES[0]))
 

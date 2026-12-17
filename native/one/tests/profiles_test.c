@@ -107,8 +107,9 @@ int main(void) {
     CHECK(has("ps5-fg-fsr3") && has("ps5-fg-hudalways") && has("ps5-fg-patch-120hz") &&
               has("ps5-fg-patch-fps-unlock") && has("ps5-fg-late") && has("ps5-fg-noadapt") &&
               has("ps5-fg-upscaler-taa") && has("ps5-fg-upscaler-fsr4") && has("ps5-fg-render-1080") &&
-              has("ps5-fg-patch-seriess") && has("ps5-fg-patch-lightgfx") && has("ps5-fg-patch-skipintro"),
-          "perf-60plus switches set (including upscaler-taa for FSR4+1080p)");
+              has("ps5-fg-patch-seriess") && has("ps5-fg-patch-lightgfx") && has("ps5-fg-patch-skipintro") &&
+              has("ps5-fg-fan-70") && has("ps5-fg-patch-weather-story") && has("ps5-fg-stats"),
+          "perf-60plus switches set (including fan-70, patch-weather-story, stats)");
     g_out[0] = 0;
     fg_profiles(BASE_1270);
     CHECK(g_out[0] == 0, "next start leaves existing settings untouched");

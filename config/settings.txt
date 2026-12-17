@@ -1,0 +1,183 @@
+## Frame generation settings - every switch, one a line. Edit and save this file, then start frame
+## generation again (send the payload, or let the launcher do it): your changes are applied once.
+##     name       the switch is on
+##     #name      the switch is off (take the # away to turn it on; no space after the #)
+## Lines starting with ## are notes. This file is written again at every start from what is really
+## switched on - the in-game menu's changes included - so notes of your own are not kept.
+
+## Mode and generator
+fsr3                           ## Generator: FSR3 (AMD FSR 3.1 optical flow + frame interpolation, default)
+#mvfg                          ## Generator: MOTION (motion-vector frame generation, 2x fallback)
+#gens0                         ## no generated frames (Mode OFF)
+gens1                          ## one generated frame for each real one (2x FG: 60FPS+ / 60FPS)
+#fps30                         ## hold 30 fps base step at 120 Hz (60FPS mode: 30->60)
+f4-fg                          ## enable frame generation pool beside FSR4 (next launch)
+#f4-x3                         ## bonus 3x FG layout (40->120 with FSR3, next launch)
+#f4-x4                         ## bonus 4x FG layout (30->120 with FSR3, next launch)
+late                           ## LATE frame timing (one frame of buffer to smooth dips, default)
+noadapt                        ## disable adaptive fallback in 60FPS+ mode (default: VRR smooths dips)
+#menufps-60                    ## Menus frame rate: cap menus at 60 fps
+menufps-120                    ## Menus frame rate: uncapped 120 Hz in menus
+#x2                            ## forces one generated frame at 120 Hz
+#off                           ## frame generation off (the owner's toggle, fg_toggle.py)
+antilag                        ## Anti-Lag: the pre-input pacer (live)
+#hdr                           ## forces the HDR path (the 10-bit detector is skipped)
+#nosuspend                     ## driver speed switch: no suspend point after each submission step
+#nolivestep                    ## the frame-rate lock no longer follows a Mode changed during play
+
+## Picture
+hudalways                      ## HUD boxes (minimap, compass) always on, the minimap panel's own shape (TEST 5N)
+#huddetect                     ## old opt-in, the default now: HUD boxes only while the minimap / compass is seen
+#nohudmask                     ## the fixed HUD rectangles (minimap, compass) off
+#nohudextra                    ## the extra HUD rectangles (status bars, money, vehicle name) off
+#noguard                       ## Character guard off (the player from the real frame inside her outline)
+#noheadfix                     ## the guard's head fix off (LSFG only)
+#nouimask                      ## UI masks off
+#uimaskdebug                   ## UI masks shown: masked pixels magenta in the generated frames
+#nouimotion                    ## UI motion off: all UI is held, none moved with the world
+#uimask-nofallback             ## UI masks only when both real frames have their own (F4y: no borrowed mask)
+#uimask-norescan               ## the UI layer looked for once a session, not every 10 s (F4y, TEST 5N)
+#uimask-oldoff                 ## UI masks off after 120 checks of too little UI, as before TEST 5N (F4y)
+#fsr3-nostilltext              ## FSR3: subtitles over warped road no longer held (F4y, TEST 5S still_ui)
+#nouiover                      ## without the UI-over-the-generated-world rule
+#nostale                       ## menus: the generated frames are no longer replaced by the nearer real frame
+#nocut                         ## camera cuts: the generated frames are no longer replaced by the nearer real frame
+#blend2                        ## both-visible pixels blended from the two real frames
+#noshadowedge                  ## MOTION and FSR3 without the shadow edge fix (TEST 5J: the road held still by a car's shadow)
+#noshadowhold                  ## MOTION without r18's shadow hold (the car's shadow under the bumper at speed)
+#holdalways                    ## MOTION: r18's shadow hold on foot too, as before TEST 5V (it doubled the character's outline)
+#nostillmean                   ## MOTION without the still-pixel mean and r5's blend where the UI is known
+#motion-nofillfix              ## MOTION without #182's fill_fix (holes by frame A's own vectors)
+#notemporal                    ## MOTION without r17's temporal check
+#nominimapring                 ## MOTION: r17/r18 skip the whole bottom-left corner again (a box beside the minimap)
+#nearhudskip                   ## MOTION: the exit band rules skip the corner beside the minimap again (before TEST 5Y)
+#noexitfix                     ## MOTION and FSR3 without TEST 5O's exit-band fix (the screen's bottom edge at speed)
+#exitdebug                     ## MOTION and FSR3: the exit band tinted (green kept, yellow thrown out, orange old, blue other holes)
+#noedgetol                     ## MOTION and FSR3 without the exit band's edge tolerance (the 1 px line along its top at speed)
+#noseamfeather                 ## MOTION and FSR3 without the exit band's seam feather and brightness match
+#nobandgain                    ## MOTION and FSR3 without the exit band's brightness match alone
+#rcas-low                      ## Sharpness (RCAS): low
+#rcas-med                      ## Sharpness (RCAS): medium
+#rcas-high                     ## Sharpness (RCAS): high
+#color-subtle                  ## Color & contrast: subtle
+#color-vivid                   ## Color & contrast: vivid
+#color-cinema                  ## Color & contrast: cinema
+
+## Upscaling and render size
+upscaler-taa                   ## Upscaling > Upscaler: GAME TAA (default on non-FSR4 builds)
+upscaler-fsr4                  ## Upscaling > Upscaler: FSR4.1 LITE (Base PS5 default)
+#upscaler-fsr4full             ## Upscaling > Upscaler: FSR4.1 FULL (heavier quality pass)
+fsr4-skip-taa                  ## Upscaling > Game TAA under FSR4: SKIP (default)
+render-1080                    ## Upscaling > Render resolution: 1080p -> 1440p
+#render-720                    ## Upscaling > Render resolution: 720p -> 1440p
+upscale-keep                   ## Upscaling > Keep after restart: ON (the picks above come back at every launch)
+lodbias-auto                   ## Upscaling > Texture detail: AUTO (the game's texture LOD bias follows the render)
+#profile-balanced              ## launch render resolution: Balanced (58%, 2240x1260)
+#profile-fast                  ## launch render resolution: Fast (55%, 2112x1188)
+#profile-perf                  ## launch render resolution: Perf (52%, 1984x1116)
+
+## Game patches
+patch-fps-unlock               ## 60 FPS
+#patch-fps-full                ## Full refresh (60 Hz: 60 cap, 120 Hz: uncapped)
+#patch-pssr-off                ## PSSR off (frame generation on backports that keep PSSR)
+#patch-gpumem                  ## GPU memory -1 GiB (base PS5 frame generation)
+#patch-fpscounter              ## Built-in FPS counter
+patch-noblur                   ## Motion blur off (cleaner generated frames)
+#patch-fps-40                  ## Locked 40 FPS (120 Hz)
+#patch-pssr-35                 ## PSSR scale 35 % (1344x756 at 4K)
+#patch-pssr-jitter             ## PSSR jitter 128 phases (for PSSR 35 %)
+#patch-pssr-lodbias            ## PSSR texture bias for 35 %
+#patch-ps5-preset              ## PS5 preset on PS5 Pro with PSSR
+#patch-ps5-preset-taa          ## PS5 preset on PS5 Pro with TAA
+#patch-fx-lifetime             ## L3+R3 effect image lifetimes (render below output)
+patch-skipintro                ## Skip intro logos
+patch-closefix                 ## Close game fix
+#patch-weather                 ## Dynamic weather
+patch-weather-story            ## Story Mode Weather Fix
+#patch-fov-110                 ## Field of view 110 %
+#patch-fov-120                 ## Field of view 120 %
+#patch-fov-130                 ## Field of view 130 %
+#patch-fov-140                 ## Field of view 140 %
+patch-lightgfx                 ## Lighter shadows and volumetrics (base PS5 headroom)
+#patch-novignette              ## No vignette
+#patch-nodarkedges             ## No dark edges
+#patch-nodof                   ## No depth of field
+#patch-nolensflare             ## No lens flare
+patch-120hz                    ## 120 Hz output (the menu's Mode)
+#patch-closefix-off            ## leaves out "Close game fix" (on by default)
+#patch-noblur-off              ## Game patches > Motion blur: ON - the game's motion blur back (off by default)
+#patch-novignette-off          ## leaves out "No vignette" (on by default): dark corners at speed and when aiming
+#patch-nodarkedges-off         ## leaves out "No dark edges" (on by default): the darkening at the screen's edges
+#patch-nodof-off               ## leaves out "No depth of field" (on by default)
+#patch-nolensflare-off         ## leaves out "No lens flare" (on by default)
+#patch-lightgfx-off            ## leaves out "Lighter shadows" (on by default on Base PS5; next launch)
+patch-seriess                  ## the game's own Xbox Series S settings values wherever this console's are higher (next launch)
+#patch-seriess-low             ## Series S settings one step lower: shorter draw distance, simpler shadows / effects (next launch)
+#patch-seriess-off             ## leaves out the Series S settings, whatever else is switched on (next launch)
+#patch-gamegfx                 ## Upscaling > Game graphics ON - own choices from /data/ps5-fg-game-graphics.txt (next launch)
+#patch-seriesx                 ## the game's own Xbox Series X values: 10 rows lower, 2 raised with the gfx-up fuse (next launch)
+#patch-gamegfx-full            ## with Game graphics ON, the full list (99 members noted, Textures / Post and more pages; next launch)
+#patch-gfxtab                  ## Upscaling > Graphics menu: the game's hidden Graphics page as a Settings tab (next launch)
+
+## Overlay and launcher
+stats                          ## FloridaPerf Stats overlay (fps, 1% low, frametime graph, temps, fan, power)
+#quiet                         ## no loading-step notifications on screen
+#noauto                        ## Auto-launch OFF: launches run without frame generation until the launcher starts again
+fan-70                         ## F5f: Fan 70 C - the fan spins up from 70 C (held by the launcher / payload; none: AUTO, 77 C)
+#fan-65                        ## F5f: Fan 65 C (lower: cooler and louder)
+#fan-60                        ## F5f: Fan 60 C
+#fan-55                        ## F5f: Fan 55 C
+#fan-50                        ## F5f: Fan 50 C (the loudest; several fan switches: the lowest wins)
+#f5-pin3                       ## F5g: Multiplier X3 - UNLOCK FG 120HZ on the x3 / x4 layout holds x3 (40 real fps + 2 generated)
+#f5-pin4                       ## F5g: Multiplier X4 - ... holds x4 (30 real + 3 generated; x3 without the x4 layout). Wins over f5-pin3
+#nodbgwait                     ## frame generation loads at once even while a debugger payload (port 744) runs
+
+## Diagnostics
+#test-gamegfx-untested         ## TEST: the full list's untested rows too (texture quality, people textures, hair memory, ...)
+#test-preset-key-x             ## TEST: the start-up asks for the Series X key, the base preset again on a miss
+#test-preset-keys              ## TEST: the module lists the keys of the game's preset file (/data/ps5-fg-preset-keys.txt)
+#test-preset-key-s             ## TEST: the start-up asks the preset file for the Series S key (next launch)
+#patch-gfxprobe                ## graphics settings probe, values to ps5-gfxset.txt (next launch, reads only)
+#gfxset-shots                  ## a screenshot to /data/ps5-fg-compare after each graphics setting change the probe sees
+#hidegens                      ## only the real frames are shown, the generation keeps running (A/B)
+#onecmd                        ## back to one command buffer in place of the ring (A/B)
+#nobarrier                     ## driver: no barrier after each compute dispatch
+#gate                          ## the chain gate (off by default: with the GPU saturated it never opened in time)
+#capture                       ## frame capture: the next frames shown go to /data/ps5-cap-*.raw (once per appearance)
+#replay                        ## the replay capture (native/tools/replay)
+#dcbdump                       ## one dump of what the game submits to the GPU for a frame (the module removes it)
+#testpad                       ## remote camera control for unattended tests (read when the module starts)
+#nopool                        ## no device-memory pool, as on a base PS5 (when the console reading is wrong)
+#pool                          ## the device-memory pool, as on a Pro (when the console reading is wrong)
+#noearlysnap                   ## the early motion snapshot off (live)
+#earlysnap-taa                 ## the early snapshot with the game's own upscaler (read once at start)
+#patch-fx-lifetime-off         ## L3+R3 effect: its images' lifetimes left as shipped (TAA mode, base PS5)
+#nofxown                       ## L3+R3 effect at a lower render: no memory of its own (V0.9 TEST 6 fix off)
+#nohazefix                     ## heat-haze input not zeroed after a live render change (#194 off, live)
+#off-copy                      ## Mode OFF / UNLOCKED: frames copied as before, not the game's own flip (live)
+#noevenpace                    ## flip pacing: no even spreading when the game is slower than the display (live)
+#noflipspace                   ## flip pacing off: a block's frames go out back to back as in v0.9 (live)
+#fliptimes                     ## test: logs when each frame reached the screen (run file line "flip times", live)
+#sharp1-hdr-off                ## 10-bit (HDR): sharpening per generated frame as before (live)
+#lsfg-rawcheck                 ## self-test of the raw-view words: LSFG must look exactly as without them (live)
+#test-copy                     ## copy mode: the generated frames are copies of the real one (the generation's GPU cost)
+#test-noresolve                ## the two 4K resolves only copy the real frame (the resolves' GPU cost)
+#test-nop8                     ## cost switch: no pass 8 (the hole motion check)
+#test-nofill                   ## cost switch: pass 5 without the fill from the hole's border
+#test-floor                    ## cost switch: the resolve is the two warped samples blended and nothing else
+#test-stage2                   ## cost switch: no depth / motion visibility test
+#test-stage3                   ## cost switch: no visibility test, and the resolve as test-floor
+#test-cavemove                 ## the launch hook's usual place counts as taken, so it moves (to try the moved hook)
+#fsr3-noof                     ## FSR3: skip the optical-flow passes (live)
+#fsr3-allbarriers              ## FSR3: a barrier after every dispatch (live)
+#fsr3-dbg                      ## FSR3: each pixel tinted by the branch that made it (live)
+#fsr3-shadowmove               ## FSR3 A/B: shadows on moving ground (compiled out on the console: changes nothing)
+#fsr3-nofillfix                ## FSR3: the old hole fill, without the car bumper fix (live; the fix is on by default)
+#drivelog                      ## MOTION: the shadow hold's travel cue written to the worker log every 60 blocks (TEST 5V; live)
+#fsr3-noshadowhold             ## FSR3: without MOTION's shadow hold (TEST 5S, PR #145; live)
+#fsr3-nocarrelight             ## FSR3: without the re-light around the car (TEST 5S, PR #145; live)
+#fsr3-nocarroad                ## FSR3: without the road-behind-the-car fill and re-lit one-warp bands (PR #145; live)
+#fsr3-hw10                     ## F7a: FSR3's 10-bit resolve reads the game's frame through the hardware's 2_10_10_10 view (pass 25; live)
+#uimo-full                     ## FSR3's UI motion searches every tile again, as before F7b (live; the early-out: 0.43 -> 0.09 ms)
+#nolatedrop                    ## a pair stuck queued behind the screen is no longer dropped once (F6e, live)
+#oldcopy                       ## F6g: the copy into P by mvfg.comp pass 6 again, as before F6g (live; by default fg_copy.comp, 0.51 -> ~0.30 ms)

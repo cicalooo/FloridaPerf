@@ -245,6 +245,10 @@ static void mp_builtin(int k, mp_preset &p)
     p.v[IT_RENDER] = 1; /* 1080P */
     p.v[IT_ULKEEP] = 1;
     p.v[IT_LODBIAS] = 1;
+    p.v[IT_FAN] = 1;    /* 70°C */
+    p.v[IT_WSTORY] = 1; /* Story weather fix ON */
+    if (k == 0)         /* 60FPS+ PERF: FloridaPerf Stats overlay ON */
+        p.v[IT_OVERLAY] = OVL_STATS;
     if (k == 1) /* 60FPS SMOOTH: 1080p Performance held 2 vblanks per image */
         p.v[IT_MODE] = MODE_60;
     else if (k == 2) /* 60FPS PS5: native 1440p, stock PS5 graphics */

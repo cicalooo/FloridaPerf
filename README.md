@@ -1,41 +1,120 @@
 # FloridaPerf
 
-Base PS5 · 120 Hz · 1440p · HDR ON performance & frame-generation payload built ahead of `ps5-mvfg` and `ps5-vicefx` (`GPL-3.0-or-later`).
+**Base PS5 · 120 Hz · 1440p · HDR ON** frame generation, FSR 4.1 upscaling, and performance payload for **GTA VI**.
 
-## Scope
+FloridaPerf targets **Base PS5** displays running at **120 Hz / 1440p HDR**. It combines **AMD FSR 3.1** frame generation with **FSR 4.1.2 LITE** upscaling (`1080p → 1440p`), simplified **PS5 Mode** / **Performance** graphics presets, **120 Hz** map and pause menus, clean **Share / Home** direct-flip handoff, and a lightweight HUD-aligned **FloridaPerf Stats** overlay inside a single resident always-listening payload (`floridaperf.elf`, process name `FloridaPerf`).
 
-- **Target hardware**: Base PS5 only (no PS5 Pro / PSSR / 4K output paths).
-- **Display**: 120 Hz output across every preset and mode, 1440p presentation, HDR 10-bit PQ working across all frame generation paths (`FSR3` SW/HW10 resolve, `MOTION` 2x, `RCAS`). No 60 Hz modes or SDR-only `true1440p` branches.
-- **Upscaling & Frame Generation**:
-  - **FSR 4.1.2 / FSR4-SOLIZ LITE upscaling** (`G6_FSR4_F4=1` when `RUN14` weights are provided) with **Base PS5 1440p-only memory reservation** (`f5_tier_base_ps5`), saving ~118 MiB over dual-tier reservations.
-  - **FSR 3.1 Frame Generation** (default generator, zero `Lossless.dll`) for **2x** (`40→80`, `30→60`) and **bonus 3x (`40→120`) / 4x (`30→120`)**, plus **MOTION (2x)** fallback. (FSR4 is upscaling-only; no FSR4 FG exists.)
-- **GTA VI-centric built-in patches only**: skip intro, motion blur off, lighter shadows (default on for Base PS5 headroom), dynamic weather / story weather fix, GPU memory headroom, close-game fix, FOV (`110`–`140%`), hidden Graphics menu tab, and built-in `gfxtab` / `seriess` lowering. Zero custom XML patch loader.
+---
+
+## Features
+
+- **Resident Always-Listening Autoboot (`floridaperf.elf`)**: Single ELF with no launch wait timeout. Hooks GTA VI automatically on launch and re-arms across game closes and relaunches (`floridaperf-oneshot.elf` is also provided for single-session manual loading).
+- **FSR 3.1 Frame Generation + MOTION 2x**:
+  - Defaults to **FSR3 2x** (`60FPS+` unlocked base + 2x FG or `60FPS` locked 30→60), with bonus **3x** (`f4-x3`) and **4x** (`f4-x4`) layouts and **MOTION 2x** fallback. No `Lossless.dll` / LSFG code paths.
+  - Full **10-bit PQ HDR** pipeline across frame interpolation, bloom/light flicker clamping, and sharpening (`RCAS`), plus disocclusion/taillight trail rejection.
+- **FSR 4.1.2 LITE Upscaling (1080p → 1440p)**:
+  - Uses Base PS5 1440p-only memory tiering (`f5_tier_base_ps5`), skipping redundant game TAA under FSR4 (`fsr4-skip-taa`) and stabilizing `L3 + R3` Focus and vehicle-scan effects.
+- **Direct-Flip Share & Home Button Handoff**: Automatically restores native direct-flip when system UI is active (`Share` capture, `Home` switcher) or when switched to `OFF`, preventing stale generated-frame captures.
+- **120 Hz Paused & Map Menus**: Uncapped 120 Hz menu pacing (`menufps-120`) with reduced transition stutter when entering or leaving the map screen.
+- **In-Game Menu & FloridaPerf Stats Overlay**:
+  - Minimalistic right-aligned menu opened via **`L1 + R1 + Touchpad`**.
+  - Compact **FloridaPerf Stats** card aligned under GTA VI's top-left status bars showing base/output FPS, 1% low, live frametime graph, CPU/GPU/SoC temperatures, fan speed, and power draw.
+- **GTA VI-Centric Patches & Thermal Control**:
+  - **70°C fan target** (`fan-70`), skip intro logos (`patch-skipintro`), motion blur off (`patch-noblur`), Story weather fix (`patch-weather-story`), close-game fix (`patch-closefix`), and simplified graphics lowering (`PERFORMANCE` vs `PS5 MODE`). Zero custom XML patch loader.
+
+---
 
 ## Modes & Presets
 
-| Preset / Mode | Base FPS | FG | Output | Notes |
-|---|---:|---|---|---|
-| **`40→80 PERF`** *(default)* | 40 VRR | 2x (`FSR3`) | 120 Hz 1440p HDR (1080p render) | LATE timing, `HUD ALWAYS`, lighter shadows ON |
-| `30→60 SMOOTH` | 30 | 2x (`FSR3`) | 120 Hz 1440p HDR (1080p render) | Each image held 2 vblanks for steady pacing |
-| `30→60 QUALITY` | 30 | 2x (`FSR3`) | 120 Hz 1440p HDR (native 1440p) | Full native resolution, game shadows |
-| `40→120 3X` *(bonus)* | 40 | 3x (`FSR3`) | 120 Hz 1440p HDR (1080p render) | Opt-in 3x frame generation |
-| `30→120 4X` *(bonus)* | 30 | 4x (`FSR3`) | 120 Hz 1440p HDR (1080p render) | Opt-in 4x (`FSR4` + x4 store, else falls back cleanly to `30→60`) |
-| `OFF` | 30 | Off | 120 Hz 1440p HDR | Shipped 30 fps rate |
+### Frame Generation Modes
+| Mode | Output Rate | Behaviour |
+|---|---|---|
+| **`60FPS+`** *(default)* | 120 Hz HDR | Unlocked base framerate with **2x FSR3** frame generation and VRR smoothing |
+| **`60FPS`** | 120 Hz HDR | Locked `30→60` pacing (**2x FSR3**, each real frame held 2 vblanks) |
+| **`OFF`** | 120 Hz HDR | Frame generation off; native direct-flip restored |
 
-## Host Verification
+### Built-in Presets & Graphics Modes
+| Preset | Mode | Graphics Mode | Upscaling & Notes |
+|---|---|---|---|
+| **`60FPS+ PERF`** *(default)* | `60FPS+` | `PERFORMANCE` | `1080p → 1440p` **FSR4.1 LITE**, `Game TAA: SKIP`, `LATE`, `HUD ALWAYS`, `70°C` fan, Story weather fix, Stats ON |
+| **`60FPS SMOOTH`** | `60FPS` | `PERFORMANCE` | `1080p → 1440p` **FSR4.1 LITE**, locked `30→60` pacing |
+| **`60FPS PS5`** | `60FPS` | `PS5 MODE` | Native `1440p`, stock PS5 graphics settings |
+
+> **Graphics Modes** (`PERFORMANCE` vs `PS5 MODE`): `PS5 MODE` keeps stock PS5 settings; `PERFORMANCE` applies Base PS5 lowered shadow/effect settings (`patch-seriess` + `patch-lightgfx`) on next launch for higher frame headroom.
+
+---
+
+## Controls
+
+| Input | Action |
+|---|---|
+| **`L1 + R1 + Touchpad`** | Open / close the FloridaPerf in-game menu |
+| **`Up / Down`** | Select setting |
+| **`Left / Right / Cross`** | Change value |
+| **`L1 / R1`** | Switch menu pages (`Frame Gen` · `Tuning` · `Patches` · `Upscaling`) |
+
+---
+
+## Installation & Quick Start
+
+1. **PS5 Display Requirements**: Set the PS5 video output to **120 Hz**, **1440p**, and **HDR ON**.
+2. **Download Release Files** from [Releases](../../releases):
+   - **`floridaperf.elf`** *(recommended)* — resident always-listening payload for autoboot (`autoload`).
+   - **`floridaperf-oneshot.elf`** — manual single-launch payload if you do not use autoboot.
+   - **`settings.txt`** *(optional)* — pre-configured default matching [`config/settings.txt`](config/settings.txt).
+3. **Install**:
+   - Place `floridaperf.elf` in your PS5 payload autoloader (or send `floridaperf-oneshot.elf` manually before launching GTA VI).
+   - *(Optional)* Upload `config/settings.txt` via FTP to `/data/ps5-fg/settings.txt`. If skipped on a clean console, FloridaPerf automatically initializes the exact same `60FPS+ PERF` defaults on first launch.
+4. **Play**: Start GTA VI and press **`L1 + R1 + Touchpad`** anytime to adjust settings or toggle the Stats overlay.
+
+---
+
+## Configuration (`/data/ps5-fg/settings.txt`)
+
+FloridaPerf mirrors all active `/data/ps5-fg-*` switches into **`/data/ps5-fg/settings.txt`**. You can configure settings either from the in-game menu or by editing `settings.txt` over FTP:
+
+- `name` — switch enabled
+- `#name` — switch disabled (remove `#`, no space before name)
+- `## ...` — comment / description
+
+On launch, FloridaPerf compares `/data/ps5-fg/settings.txt` against `settings.applied` and applies only lines you changed, preserving changes made in the in-game menu. See [`config/settings.txt`](config/settings.txt) for the full commented default file (24 active switches matching the `60FPS+ PERF` default).
+
+---
+
+## Logs & Troubleshooting
+
+- **Loader & Runtime Logs**: `/data/ps5-framegen-logs/`
+  - `ps5-fg-auto.txt` — resident autoboot watcher log
+  - `ps5-fg-loader.txt` / `ps5-fg-loader-prev.txt` — hook, patch, and settings loader logs
+  - `ps5-lsfg-run.txt` — frame generation runtime counters
+- **Live Status**: `/data/ps5-fg-status.txt` reports live `fg=`, `eng=`, `base=`, `out=`, `hz=`, `hdr=`, `ups=`, `rin=`, `rout=`, and `gpu=` metrics.
+- **Reset to Clean Defaults**: Delete `/data/ps5-fg-*` and `/data/ps5-fg/settings.*` over FTP, then relaunch `floridaperf.elf` and GTA VI.
+
+---
+
+## Building from Source
+
+See [BUILD.md](BUILD.md) for PS5 payload SDK prerequisites, optional FSR4 weights (`RUN14`), and build instructions (`bash toolchain/build-floridaperf.sh`).
+
+Host verification checks (CI parity) can be run locally via the test scripts in `.github/workflows/host-checks.yml`, for example:
 
 ```bash
-bash native/m2r/tests/run_hook_fw_test.sh
+bash native/m3b3/check_spv_headers.sh
 bash native/one/tests/run_profiles_test.sh
 bash native/one/tests/run_settings_test.sh
-bash native/one/tests/run_report_test.sh
-bash native/m3b3/tests/run_pacing_test.sh
-bash native/m3b3/tests/run_me_barrier_test.sh
-bash native/m3b3/tests/run_ev_ring_test.sh
-bash native/m3b3/tests/run_present_guard_test.sh
-bash native/m3b3/tests/run_menu_fps_test.sh
 bash native/m3b3/tests/run_menu_test.sh
 bash native/m3b3/fsr4/tests/run_f5_test.sh
 ```
 
-See [BUILD.md](BUILD.md) for cross-compiling the resident always-listening `payloads/floridaperf.elf` (suitable for autoboot; continuously re-arms across GTA VI launches, closes, and reopens) with a PS5 payload SDK.
+---
+
+## Attribution & License
+
+FloridaPerf is licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`); see [LICENSE](LICENSE).
+
+Built upon and incorporating components from:
+- **[`cicalooo/ps5-mvfg`](https://github.com/cicalooo/ps5-mvfg)** and **[`Swordpdf/ps5-mvfg`](https://github.com/Swordpdf/ps5-mvfg)** — PS5 frame generation hook, loader, and Vulkan runtime foundation
+- **[`windystrife/ps5-vicefx`](https://github.com/windystrife/ps5-vicefx)** — FSR4 integration & GTA VI graphics research
+- **AMD FidelityFX SDK** — FidelityFX Super Resolution (FSR 3.1 / FSR 4) shaders and compute passes (MIT)
+- **Mihawk-99** — Mesa-derived PS5 Vulkan driver (`driver/`, `Copyright (C) 2026 Mihawk-99`)
+- **DejaVu Fonts** — Embedded menu & stats overlay typeface (`third_party/fonts/`)
