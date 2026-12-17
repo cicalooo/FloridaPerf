@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build FloridaPerf (Base PS5 · 120 Hz HDR · FSR3 2x/3x/4x + MOTION 2x; FSR4.1 upscaling included when fsr4_f4_data.h is present)
+# Build FloridaPerf (Base PS5 · 120 Hz HDR · FSR3 2x + MOTION 2x; FSR4.1 upscaling included when fsr4_f4_data.h is present)
 # and the single-file loader payload (payloads/floridaperf.elf). Run toolchain/setup.sh first; set PS5SX2=<checkout>.
 set -euo pipefail
 TC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; REPO="$TC/.."; M3="$REPO/native/m3b3"

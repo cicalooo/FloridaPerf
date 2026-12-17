@@ -45,8 +45,8 @@ FloridaPerf targets **Base PS5** displays running at **120 Hz / 1440p HDR**. It 
 
 - **Resident Always-Listening Autoboot (`floridaperf.elf`)**: Single ELF with no launch wait timeout. Hooks GTA VI automatically on launch and re-arms across game closes and relaunches (`floridaperf-oneshot.elf` is also provided for single-session manual loading).
 - **FSR 3.1 Frame Generation + MOTION 2x**:
-  - Defaults to **FSR3 2x** (`60FPS+` unlocked base + 2x FG or `60FPS` locked 30→60), with bonus **3x** (`f4-x3`) and **4x** (`f4-x4`) layouts and **MOTION 2x** fallback. No `Lossless.dll` / LSFG code paths.
-  - Full **10-bit PQ HDR** pipeline across frame interpolation, bloom/light flicker clamping, and sharpening (`RCAS`), plus disocclusion/taillight trail rejection.
+  - Defaults to **FSR3 2x** (`60FPS+` unlocked base + 2x FG or `60FPS` locked 30→60), with a **MOTION 2x** fallback. One generated frame per real frame is the most any mode runs. No `Lossless.dll` / LSFG code paths.
+  - Full **10-bit PQ HDR** pipeline across frame interpolation and sharpening (`RCAS`), with moving shadows and the road behind cars generated rather than held from a real frame, also when the base frame rate varies.
 - **FSR 4.1.2 LITE Upscaling (1080p → 1440p)**:
   - Uses Base PS5 1440p-only memory tiering (`f5_tier_base_ps5`), skipping redundant game TAA under FSR4 (`fsr4-skip-taa`) and stabilizing `L3 + R3` Focus and vehicle-scan effects.
 - **Direct-Flip Share & Home Button Handoff**: Automatically restores native direct-flip when system UI is active (`Share` capture, `Home` switcher) or when switched to `OFF`, preventing stale generated-frame captures.
