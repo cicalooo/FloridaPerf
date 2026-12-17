@@ -145,10 +145,7 @@ static const struct {
     {ST_G_DIAG, "patch-gfxprobe", "graphics settings probe, values to ps5-gfxset.txt (next launch, reads only)"},
     {ST_G_DIAG, "gfxset-shots", "a screenshot to /data/ps5-fg-compare after each graphics setting change the probe sees"},
     /* m3b3/menu.inc + one/sensors.inc, one/ps5fg.c, native/auto */
-    {ST_G_OVERLAY, "stats", "the stats overlay"},
-    {ST_G_OVERLAY, "statbar-old", "F4z: the stats overlay as before (the corner lines) instead of the OnionHEN-look bar"},
-    {ST_G_OVERLAY, "statbar-top", "F4z: the stats bar at the top centre even when OnionHEN Mod's bar is on at the top"},
-    {ST_G_OVERLAY, "statbar-bottom", "F4z: the stats bar at the bottom centre"},
+    {ST_G_OVERLAY, "stats", "FloridaPerf Stats overlay (fps, 1% low, frametime graph, temps, fan, power)"},
     {ST_G_OVERLAY, "quiet", "no loading-step notifications on screen"},
     {ST_G_OVERLAY, "noauto", "Auto-launch OFF: launches run without frame generation until the launcher starts again"},
     {ST_G_OVERLAY, "fan-70", "F5f: Fan 70 C - the fan spins up from 70 C (held by the launcher / payload; none: AUTO, 77 C)"},

@@ -142,10 +142,8 @@ enum
 };
 enum
 {
-    OVL_OFF,
-    OVL_STATS, /* bit 0: the stats overlay (at once) */
-    OVL_GAME,  /* bit 1: the game's own FPS counter (next launch) */
-    OVL_BOTH
+    OVL_OFF = 0,
+    OVL_STATS = 1 /* FloridaPerf Stats card below GTA VI top-left HUD */
 };
 enum
 {
@@ -229,8 +227,8 @@ static const md_item MD_IT[IT_COUNT] = {
     {"✚", "Save as preset", 0, {}, ""},
     {"☀", "Lighter shadows", 2, {"ON", "OFF"},
      "ON (default): trims heavy shadows for 40 fps headroom\non Base PS5. OFF: game’s own shadows. Next launch."},
-    {"▤", "Overlay", 4, {"OFF", "STATS", "GAME FPS", "BOTH"},
-     "STATS: fps, temperatures, clocks, fan, APU watts (at once).\nGAME FPS: the game’s own counter (next launch)."},
+    {"▤", "Overlay", 2, {"OFF", "ON"},
+     "FloridaPerf Stats card under the top-left HUD:\nfps, 1% low, frametime graph, temps, fan & power."},
     {"≈", "Motion blur", 2, {"ON", "OFF"}, "OFF (default): no blur smearing the generated frames.\nApplies at the next launch."},
     {"⇥", "Skip intro logos", 2, {"OFF", "ON"},
      "Skips startup intro logos.\nApplies at the next launch."},
@@ -1069,7 +1067,7 @@ static inline md_rgb md_mix(md_rgb a, md_rgb b, float t)
 {
     return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
 }
-/* the canvas being drawn: the menu's (MD_W x MD_H) or the stats overlay's (MS_W x MS_H); one drawing thread */
+/* the canvas being drawn: the menu (MD_W x MD_H), stats card (SO_W x SO_H), or banner (MS_W x MS_H) */
 static int g_md_cw = MD_W, g_md_ch = MD_H;
 /* signed distance to a rounded rectangle (centre, half extents, corner radius) */
 static inline float md_sd_rrect(float px, float py, float cx, float cy, float hw, float hh, float r)
@@ -1427,50 +1425,45 @@ static void md_render(uint16_t *cv, const md_view &v)
     md_text(cv, MF_FOOT, MD_W - L - hw_ + 17.f, yf, hint, md_rgb{188, 194, 206}, 2.f);
 }
 
-/* ---- the stats overlay (top left): small text only - real and total fps, CPU temperature and use, GPU temperature
- * and clock, fan, APU power. The sensors are read the way PrefBar (X1NONs/PrefBar, GPL-3.0) reads them (menu.inc);
- * the fps are our own counts: real = the game's frames shown, total = everything shown (real + generated). ---- */
+/* ---- status banner (top right): transient startup / resolution notices ---- */
 #define MS_W 384
-#define MS_H 256
-#define MS_TX0 0u /* the region's first tile: the top-left corner */
-#define MS_TY0 0u
+#define MS_H 128
 #define MS_TW (MS_W / 128u)
 #define MS_TH (MS_H / 128u)
-#define MS_BTX0 (MD_BUF_TPR - MS_TW) /* the status banner's first tile: the top-right corner (owner, 2026-12-04: where
-                                       * the console's own notifications show) */
+#define MS_BTX0 (MD_BUF_TPR - MS_TW)
+#define MS_TY0 0u
+
+/* ---- FloridaPerf Stats overlay (4K HUD: aligned under GTA VI top-left status bars) ---- */
+#define SO_W 640
+#define SO_H 256
+#define SO_TX0 1u /* x = 128 px */
+#define SO_TY0 2u /* y = 256 px, right beneath the top-left status meters */
+#define SO_TW (SO_W / 128u)
+#define SO_TH (SO_H / 128u)
+#define SO_FT_N 96
+
 struct md_stats_view
 {
     int real_fps, total_fps; /* < 0: measuring */
+    int low1_fps;            /* 1% low real fps; < 0: warming up */
+    int ft_x10;              /* real frametime in tenths of ms; <= 0: unknown */
     int cpu_c, gpu_c;        /* temperatures (C); < 0: not available */
-    int cpu_pct;             /* CPU use over all 8 cores; < 0: not available */
+    int cpu_pct;             /* CPU use %; < 0: not available */
+    int gpu_pct;             /* GPU busy %; < 0: not available */
     int gpu_mhz;             /* GPU clock; < 0: not available */
-    int fan_pct;             /* fan duty; < 0: not available */
-    int power_w;             /* APU (SoC) power, watts; < 0: not available */
-    /* the status banner (2026-12-03): one or two lines above the readings, in capitals (MF_STAT has no small
-     * letters) - "FRAME GEN STARTING", "APPLYING RESOLUTION"... nullptr: none. rows: the readings are drawn too. */
-    const char *note1 = nullptr, *note2 = nullptr;
-    bool rows = true;
-    bool right = false; /* the banner's lines against the picture's right edge (the banner alone, top right) */
-    /* F4z: the OnionHEN-look bar (md_render_bar) - the numbers F4's status thread writes to /data/ps5-fg-status.txt
-     * (menu.inc menu_bar_f4), so this bar and OnionHEN Mod's say the same */
-    bool f4 = false;                        /* the fields below are fresh (written in the last 3 s) */
-    unsigned frame_x100 = 0, real_x100 = 0; /* fps x 100 as total= / real= (base= / out= without them); 0: unknown */
-    bool fg_on = false;
-    int ups = -1;                           /* 0 off, 1 TAA, 2 FSR4-SOLIZ (the small network), 3 FSR4 (full); -1 unknown */
-    int ul = 0;                             /* 1 applying a resolution change, 2 not applied */
-    unsigned rin_w = 0, rin_h = 0, rout_w = 0, rout_h = 0;
-    int draws = -1, dapx = -1;              /* draw packets a frame; dapx: % of multi-draw packets (a floor then) */
-    long long prims = -1;                   /* primitives sent a frame (prims=, before culling); -1: unknown */
-    int papx = -1;                          /* % of the draws whose primitives were guessed (papx=) */
-    int gpu_pct = -1;                       /* F5f: GPU busy % over ~1 s (rstat_gpu.h, an upper bound); < 0: unknown */
-    bool f5h = false;                       /* F5h: x4's fallback runs - GEN reads "(X2/30)" after its number */
-    int hdr = -1;                           /* OUT: 1 HDR 10-bit, 0 SDR 8-bit */
-    bool bottom = false;                    /* the rows against the screen's bottom edge */
+    int fan_pct;             /* fan duty %; < 0: not available */
+    int power_w;             /* SoC / APU power, watts; < 0: not available */
+    int ups;                 /* active upscaler (UPS_*); -1: unknown */
+    unsigned rin_w, rin_h, rout_w, rout_h;
+    bool fg_on;
+    uint16_t ft_hist[SO_FT_N]; /* oldest -> newest, tenths of ms */
+    int ft_count;
 };
+
 /* white, amber when warm, red when hot */
 static md_rgb md_level_col(int v, int warn, int hot)
 {
-    return v >= hot ? md_rgb{255, 92, 110} : v >= warn ? md_rgb{255, 196, 96} : md_rgb{242, 244, 250};
+    return v >= hot ? md_rgb{255, 92, 110} : v >= warn ? md_rgb{255, 196, 96} : md_rgb{232, 236, 242};
 }
 static void md_num(char *s, size_t n, int v, const char *unit)
 {
@@ -1479,374 +1472,193 @@ static void md_num(char *s, size_t n, int v, const char *unit)
     else
         snprintf(s, n, "%d%s", v, unit);
 }
-/* text with a soft dark shadow (readable over bright scenes); returns the pen's end */
-static float md_stext(uint16_t *cv, float x, float y, const char *s, md_rgb k)
+/* text with a soft dark shadow (readable over translucent HUD panels); returns pen end */
+static float md_stext(uint16_t *cv, float x, float y, const char *s, md_rgb k, float sp = 0.f)
 {
     g_md_text_a = 0.55f;
-    md_text(cv, MF_STAT, x + 2.f, y + 2.f, s, md_rgb{0, 0, 0}, 1.f);
+    md_text(cv, MF_STAT, x + 1.5f, y + 1.5f, s, md_rgb{0, 0, 0}, sp);
     g_md_text_a = 1.f;
-    return md_text(cv, MF_STAT, x, y, s, k, 1.f);
+    return md_text(cv, MF_STAT, x, y, s, k, sp);
 }
-static void md_render_stats(uint16_t *cv, const md_stats_view &v)
+static void md_render_banner(uint16_t *cv, const char *note1, const char *note2)
 {
     g_md_cw = MS_W, g_md_ch = MS_H;
     memset(cv, 0, (size_t)MS_W * MS_H * 8u);
-    const md_rgb LABEL = {176, 182, 204}, VAL = {242, 244, 250};
-    const float x0 = 24.f, gap = 9.f, line = 34.f; /* a small margin from the screen's corner */
-    char s[32];
+    const float x0 = 24.f, line = 34.f;
     float y = 18.f;
-    /* a banner line's pen: the margin from the left, or as far from the right edge (its shadow inside the picture) */
-    const auto bx = [&](const char *s) { return v.right ? (float)MS_W - x0 - 2.f - md_text_w(MF_STAT, s, 1.f) : x0; };
-    if (v.note1 && v.note1[0]) /* status banner: accent headline, muted detail line */
+    if (note1 && note1[0])
     {
-        md_stext(cv, bx(v.note1), y, v.note1, MD_ACCENT);
+        md_stext(cv, (float)MS_W - x0 - 2.f - md_text_w(MF_STAT, note1, 0.5f), y, note1, MD_ACCENT, 0.5f);
         y += line;
-        if (v.note2 && v.note2[0])
-        {
-            md_stext(cv, bx(v.note2), y, v.note2, LABEL);
-            y += line;
-        }
-        y += 6.f;
+        if (note2 && note2[0])
+            md_stext(cv, (float)MS_W - x0 - 2.f - md_text_w(MF_STAT, note2, 0.5f), y, note2, {176, 182, 204}, 0.5f);
     }
-    if (!v.rows)
-        return;
-    /* 40 REAL   120 TOTAL */
-    md_num(s, sizeof(s), v.real_fps, "");
-    float x = md_stext(cv, x0, y, s, VAL) + gap;
-    x = md_stext(cv, x, y, "REAL", LABEL) + 3.f * gap;
-    md_num(s, sizeof(s), v.total_fps, "");
-    x = md_stext(cv, x, y, s, VAL) + gap;
-    md_stext(cv, x, y, "TOTAL", LABEL);
-    /* the rows in three columns: label, temperature / duty, use / clock */
-    const float c1 = x0 + 80.f, c2 = c1 + 96.f;
-    /* CPU 63°C 47% */
-    y += line;
-    md_stext(cv, x0, y, "CPU", LABEL);
-    md_num(s, sizeof(s), v.cpu_c, "°C");
-    md_stext(cv, c1, y, s, v.cpu_c < 0 ? LABEL : md_level_col(v.cpu_c, 70, 85));
-    md_num(s, sizeof(s), v.cpu_pct, "%");
-    md_stext(cv, c2, y, s, VAL);
-    /* GPU 71°C 2230 MHZ */
-    y += line;
-    md_stext(cv, x0, y, "GPU", LABEL);
-    md_num(s, sizeof(s), v.gpu_c, "°C");
-    md_stext(cv, c1, y, s, v.gpu_c < 0 ? LABEL : md_level_col(v.gpu_c, 70, 85));
-    md_num(s, sizeof(s), v.gpu_mhz, " MHZ");
-    md_stext(cv, c2, y, s, VAL);
-    /* FAN 38% */
-    y += line;
-    md_stext(cv, x0, y, "FAN", LABEL);
-    md_num(s, sizeof(s), v.fan_pct, "%");
-    md_stext(cv, c1, y, s, v.fan_pct < 0 ? LABEL : md_level_col(v.fan_pct, 70, 90));
-    /* APU 212 W (sceKernelGetSocPowerConsumption: its 8 lanes in mW, summed as PrefBar does, which calls it the SoC /
-     * APU power) */
-    y += line;
-    md_stext(cv, x0, y, "APU", LABEL);
-    md_num(s, sizeof(s), v.power_w, " W");
-    md_stext(cv, c1, y, s, v.power_w < 0 ? LABEL : VAL);
 }
-
-/* ---- F4z: the stats bar in OnionHEN Mod's look (owner, 2026-12-09: the same bar, coloured, "lấy code từ onionhen cho
- * vào"). Ported from onionHEN-b3: the fields' labels, groups and cont flags from
- * libonion_settings/include/onion/overlay_fields.hpp (kFields, kGroupColors), the packing from
- * shellui/src/overlay_mod.cpp layout_bar(), the values as include/onion/fg_status.hpp and format_value() write them.
- * Three differences, the module not being the shell: the module's bitmap font (MF_STAT, DejaVu Sans Bold 26 px), a band
- * as wide as the longest row (the picture is 18 tiles, not the screen), the fields of the owner's bar in a fixed order.
- * Drawn top centre; bottom centre while OnionHEN Mod's own bar is on at the top (menu.inc menu_bar_kind). ---- */
-#define MB_W 2304 /* 18 tiles: x 768..3071 */
-#define MB_H 128  /* one tile row: up to three rows of 42 px */
-#define MB_TW (MB_W / 128u)
-#define MB_TX0 ((MD_BUF_TPR - MB_TW) / 2u)
-#define MB_TY_TOP 0u
-#define MB_TY_BOTTOM 16u    /* y 2048..2175 of the display buffer */
-#define MB_VIS_BOTTOM 112.f /* ... whose last shown line is 2159 */
-enum
+static float so_pair(uint16_t *cv, float x, float y, const char *lbl, md_rgb lk, const char *val, md_rgb vk, float lgap = 8.f)
 {
-    MB_PERF,
-    MB_CPU,
-    MB_GPU,
-    MB_MEM,
-    MB_PWR
-};
-static const md_rgb k_mb_group[5] = {{255, 230, 0}, {102, 255, 102}, {179, 102, 255}, {255, 179, 77}, {51, 224, 255}};
-struct mb_field
-{
-    const char *label; /* kFields' bar_label */
-    uint8_t group;
-    bool cont; /* a second value under the label before it (CPU 66°C 26%) */
-};
-enum
-{
-    MBF_FRAME,
-    MBF_REAL,
-    MBF_GEN,
-    MBF_CPU_C,
-    MBF_CPU_PCT,
-    MBF_GPU_C,
-    MBF_GPU_MHZ,
-    MBF_GPU_PCT, /* F5f: GPU busy %, a second cont value under GPU (CPU 66°C 26% | GPU 61°C 2230MHz 63%) */
-    MBF_FAN,
-    MBF_RENDER,
-    MBF_DRAW,
-    MBF_PRIM,
-    MBF_UPS,
-    MBF_APU,
-    MBF_OUT,
-    MBF_COUNT
-};
-static const mb_field k_mb_fields[MBF_COUNT] = {
-    {"FRAME", MB_PERF, false}, {"REAL", MB_PERF, false},  {"GEN", MB_PERF, false},    {"CPU", MB_CPU, false},
-    {"CPU", MB_CPU, true},     {"GPU", MB_GPU, false},    {"GPU", MB_GPU, true},      {"GPU", MB_GPU, true},
-    {"FAN", MB_PWR, false},
-    {"RENDER", MB_PERF, false}, {"DRAW", MB_GPU, false},  {"PRIM", MB_GPU, false},    {"UPS", MB_PERF, false},
-    {"APU", MB_PWR, false},    {"OUT", MB_PERF, false}};
-#define MB_ARROW "\xE2\x86\x92"
-/* fg_status.hpp detail::fps_tenths / fmt_tenths / fmt_size */
-static unsigned mb_tenths(unsigned x100)
-{
-    return (x100 + 5u) / 10u;
+    x = md_stext(cv, x, y, lbl, lk, 0.f) + lgap;
+    return md_stext(cv, x, y, val, vk, 0.f);
 }
-static int mb_size(char *b, size_t n, unsigned w, unsigned h)
+static void so_res(char *b, size_t n, unsigned w, unsigned h)
 {
     const unsigned wide = h * 16u / 9u;
     if (w + 2u >= wide && w <= wide + 2u)
-        return snprintf(b, n, "%up", h);
-    return snprintf(b, n, "%ux%u", w, h);
+        snprintf(b, n, "%up", h);
+    else
+        snprintf(b, n, "%ux%u", w, h);
 }
-/* fg_status.hpp format_ups: "FSR4-SOLIZ 1080p → 1440p", "TAA 1440p", "OFF", + " (APPLYING)" / " (NOT APPLIED)" */
-static bool mb_ups(char *b, size_t n, const md_stats_view &v)
+static float md_dist_seg(float px, float py, float ax, float ay, float bx, float by)
 {
-    static const char *const names[4] = {"OFF", "TAA", "FSR4.1 LITE", "FSR4.1 FULL"};
-    b[0] = 0;
-    const char *name = v.ups >= 0 && v.ups < 4 ? names[v.ups] : nullptr;
-    const bool have_in = v.rin_w && v.rin_h, have_out = v.rout_w && v.rout_h;
-    if (!name && !have_in && !have_out)
-        return false;
-    const char *ul = v.ul == 1 ? " (APPLYING)" : v.ul == 2 ? " (NOT APPLIED)" : "";
-    if (v.ups == 0 && !have_in)
-    {
-        snprintf(b, n, "OFF%s", ul);
-        return true;
-    }
-    size_t len = 0;
-    auto put = [&](int k) {
-        if (k > 0)
-            len = len + (size_t)k >= n ? n - 1 : len + (size_t)k;
-    };
-    if (name)
-        put(snprintf(b, n, "%s", name));
-    char a[24] = "", c[24] = "";
-    if (have_in)
-        mb_size(a, sizeof(a), v.rin_w, v.rin_h);
-    if (have_out)
-        mb_size(c, sizeof(c), v.rout_w, v.rout_h);
-    const char *sep = len ? " " : "";
-    if (have_in && have_out && (v.rin_w != v.rout_w || v.rin_h != v.rout_h))
-        put(snprintf(b + len, n - len, "%s%s " MB_ARROW " %s", sep, a, c));
-    else if (have_out)
-        put(snprintf(b + len, n - len, "%s%s", sep, c));
-    else if (have_in)
-        put(snprintf(b + len, n - len, "%s%s", sep, a));
-    if (len > 0 && ul[0])
-        put(snprintf(b + len, n - len, "%s", ul));
-    return len > 0;
+    const float dx = bx - ax, dy = by - ay, d2 = dx * dx + dy * dy;
+    float t = d2 > 1e-6f ? ((px - ax) * dx + (py - ay) * dy) / d2 : 0.f;
+    t = md_clip01(t);
+    const float rx = ax + dx * t - px, ry = ay + dy * t - py;
+    return md_sqrt(rx * rx + ry * ry);
 }
-#define MB_BG_A (96.f / 255.f) /* the band's black: 38 % (it was 180/255 = 71 % until F5e) */
-/* a piece of the bar's text over the lighter band: a soft black shadow 2 px down and right, then the text */
-static void mb_text(uint16_t *cv, float x, float y, const char *s, md_rgb k)
+static void md_render_stats_card(uint16_t *cv, const md_stats_view &v)
 {
-    g_md_text_a = 0.6f;
-    md_text(cv, MF_STAT, x + 2.f, y + 2.f, s, md_rgb{0, 0, 0}, 0.f);
-    g_md_text_a = 1.f;
-    md_text(cv, MF_STAT, x, y, s, k, 0.f);
-}
-/* the rows it took (0: nothing to show) */
-static int md_render_bar(uint16_t *cv, const md_stats_view &v)
-{
-    g_md_cw = MB_W, g_md_ch = MB_H;
-    memset(cv, 0, (size_t)MB_W * MB_H * 8u);
-    /* 1. the values (a field without one is left out, as format_value returning false) */
-    const md_rgb WHITE = {255, 255, 255};
-    char val[MBF_COUNT][64];
-    md_rgb vrgb[MBF_COUNT];
-    bool have[MBF_COUNT] = {};
-    auto put = [&](int f, md_rgb k) -> char * {
-        have[f] = true, vrgb[f] = k;
-        return val[f];
-    };
-    const unsigned rt = v.real_x100 ? mb_tenths(v.real_x100) : 0u, tt = v.frame_x100 ? mb_tenths(v.frame_x100) : 0u;
-    if (tt)
-        snprintf(put(MBF_FRAME, WHITE), 64, "%u.%u", tt / 10u, tt % 10u);
-    else if (v.total_fps >= 0)
-        snprintf(put(MBF_FRAME, WHITE), 64, "%d", v.total_fps);
-    if (rt)
-        snprintf(put(MBF_REAL, WHITE), 64, "%u.%u", rt / 10u, rt % 10u);
-    else if (v.real_fps >= 0)
-        snprintf(put(MBF_REAL, WHITE), 64, "%d", v.real_fps);
-    /* GEN: FRAME - REAL as the two round (format_gen), "0.0" while frame generation is off */
-    const unsigned gt = tt > rt ? tt - rt : 0u;
-    /* F5h: the dynamic count's x4 fallback (30 real + 1 generated, 2 vblanks each) - MF_STAT has no '+' */
-    const char *const gx = v.f5h && v.fg_on ? " (X2/30)" : "";
-    if (v.f4 && !v.fg_on)
-        snprintf(put(MBF_GEN, WHITE), 64, "0.0");
-    else if (rt && tt)
-        snprintf(put(MBF_GEN, WHITE), 64, "%u.%u%s", gt / 10u, gt % 10u, gx);
-    else if (v.total_fps >= 0 && v.real_fps >= 0)
-        snprintf(put(MBF_GEN, WHITE), 64, "%d%s", v.total_fps - v.real_fps, gx);
-    if (v.cpu_c >= 0)
-        snprintf(put(MBF_CPU_C, md_level_col(v.cpu_c, 70, 85)), 64, "%d°C", v.cpu_c);
-    if (v.cpu_pct >= 0)
-        snprintf(put(MBF_CPU_PCT, WHITE), 64, "%d%%", v.cpu_pct);
-    if (v.gpu_c >= 0)
-        snprintf(put(MBF_GPU_C, md_level_col(v.gpu_c, 70, 85)), 64, "%d°C", v.gpu_c);
-    if (v.gpu_mhz > 0)
-        snprintf(put(MBF_GPU_MHZ, WHITE), 64, "%dMHz", v.gpu_mhz);
-    if (v.gpu_pct >= 0 && v.gpu_pct <= 100) /* F5f */
-        snprintf(put(MBF_GPU_PCT, WHITE), 64, "%d%%", v.gpu_pct);
-    if (v.fan_pct >= 0)
-        snprintf(put(MBF_FAN, md_level_col(v.fan_pct, 70, 90)), 64, "%d%%", v.fan_pct);
-    if (v.rin_w && v.rin_h)
-        snprintf(put(MBF_RENDER, WHITE), 64, "%ux%u", v.rin_w, v.rin_h);
-    if (v.draws >= 0)
-        snprintf(put(MBF_DRAW, WHITE), 64, "%s%d", v.dapx >= 5 ? "~" : "", v.draws);
-    if (v.prims > 0) /* fg_status.hpp format_prims: "845", "845K", "2.35M"; ~ when 5 % or more were guessed */
-    {
-        const char *apx = v.papx >= 5 ? "~" : "";
-        const unsigned long long p = (unsigned long long)v.prims;
-        if (p < 1000u)
-            snprintf(put(MBF_PRIM, WHITE), 64, "%s%llu", apx, p);
-        else if (p < 999500u)
-            snprintf(put(MBF_PRIM, WHITE), 64, "%s%lluK", apx, (p + 500u) / 1000u);
-        else
-        {
-            const unsigned long long h = (p + 5000u) / 10000u; /* hundredths of a million */
-            snprintf(put(MBF_PRIM, WHITE), 64, "%s%llu.%02lluM", apx, h / 100u, h % 100u);
-        }
-    }
-    {
-        char u[64];
-        if (mb_ups(u, sizeof(u), v))
-            memcpy(put(MBF_UPS, WHITE), u, sizeof(u));
-    }
-    if (v.power_w > 0)
-        snprintf(put(MBF_APU, WHITE), 64, "%dW", v.power_w);
-    if (v.hdr == 0 || v.hdr == 1)
-        snprintf(put(MBF_OUT, WHITE), 64, "%s", v.hdr ? "HDR 10-BIT" : "SDR 8-BIT");
+    g_md_cw = SO_W, g_md_ch = SO_H;
+    memset(cv, 0, (size_t)SO_W * SO_H * 8u);
 
-    /* 2. layout_bar: cells by group, a cont field under the same label merged, OnionHEN's gaps x (26 px / kRefFontSize
-     * 18) */
-    const float scale = 26.f / 18.f;
-    const float pair_gap = 8.f * scale, val_gap = 10.f * scale, sep_gap = 10.f * scale, after_sep = 16.f * scale;
-    const float inset = 24.f; /* overlay_layout.hpp kEdgeInset */
-    const float max_w = (float)MB_W - 2.f * inset, row_h = 42.f, margin_top = 7.f;
-    struct piece
+    /* 1. compact rounded glass card: 588 x 228 px (x 16..604, y 14..242), aligned to GTA VI top-left status bars */
+    const float x0 = 16.f, y0 = 14.f, x1 = 604.f, y1 = 242.f;
+    const float cx = 0.5f * (x0 + x1), cy = 0.5f * (y0 + y1), hw = 0.5f * (x1 - x0), hh = 0.5f * (y1 - y0), rad = 16.f;
+    const md_rgb BG = {14, 18, 26}, BORDER = {96, 112, 136};
+    for (int y = 0; y < SO_H; y++)
     {
-        const char *text;
-        float w;
-        md_rgb k;
-    };
-    /* A field puts one or two pieces in its cell (label + value), and a field without a value is left out, so the fields
-     * of one group around it join one cell: up to every field in one cell. 8 was too few: with no sensor readings
-     * and no DRAW / PRIM yet (the bar's first second), FRAME REAL GEN RENDER UPS OUT made 12 pieces and the 10th wrote
-     * over n (2026-12-10, F4z: SIGSEGV in menu_thread the moment STATS went on; tests/statbar_test.cpp). */
-    struct cell
-    {
-        piece p[2 * MBF_COUNT];
-        float gap[2 * MBF_COUNT];
-        int n;
-        float w;
-    };
-    cell cells[MBF_COUNT];
-    int nc = 0, last_group = -1;
-    const char *last_label = nullptr;
-    for (int f = 0; f < MBF_COUNT; f++)
-    {
-        if (!have[f])
-            continue;
-        const mb_field &info = k_mb_fields[f];
-        if (info.group != last_group)
+        const float py = (float)y + 0.5f;
+        uint16_t *const row = md_px(cv, 0, y);
+        for (int x = 0; x < SO_W; x++)
         {
-            cells[nc++] = cell{};
-            last_group = info.group;
-            last_label = nullptr;
+            const float px = (float)x + 0.5f;
+            const float d = md_sd_rrect(px, py, cx, cy, hw, hh, rad);
+            if (d > 12.f)
+                continue;
+            uint16_t *c = row + 4 * x;
+            if (d > 0.f)
+                md_over(c, md_rgb{0, 0, 0}, 0.34f * md_exp(-d / 3.5f) * md_clip01(1.f - d / 12.f));
+            const float inside = md_clip01(0.5f - d);
+            if (inside > 0.f)
+                md_over(c, BG, inside * 0.80f);
+            md_over(c, BORDER, md_clip01(1.f - md_abs(d + 0.75f) / 0.85f) * 0.45f);
         }
-        cell &c = cells[nc - 1];
-        const bool merge = info.cont && last_label && strcmp(last_label, info.label) == 0;
-        if (!merge)
-        {
-            if (c.n)
-                c.gap[c.n - 1] = val_gap;
-            c.p[c.n] = piece{info.label, md_text_w(MF_STAT, info.label, 0.f), k_mb_group[info.group]};
-            c.gap[c.n++] = pair_gap;
-        }
-        else if (c.n)
-            c.gap[c.n - 1] = val_gap;
-        c.p[c.n] = piece{val[f], md_text_w(MF_STAT, val[f], 0.f), vrgb[f]};
-        c.gap[c.n++] = 0.f;
-        last_label = info.label;
     }
-    if (!nc)
-        return 0;
-    for (int i = 0; i < nc; i++)
+
+    const float L = 38.f, R = 582.f, RCOL = 308.f;
+    const md_rgb CYAN = {74, 218, 245}, GREEN = {86, 236, 98}, AMBER = {248, 168, 56};
+    const md_rgb ORANGE = {248, 152, 56}, PURPLE = {208, 116, 246}, GOLD = {246, 206, 62};
+    const md_rgb VAL = {232, 236, 242}, MUTED = {164, 174, 190};
+
+    /* 2. header + divider */
+    float x = md_stext(cv, L, 24.f, "FLORIDAPERF", CYAN, 0.f) + 12.f;
+    x = md_stext(cv, x, 24.f, "STATS", VAL, 0.f);
+    if (v.rout_w && v.rout_h)
     {
-        cells[i].w = 0.f;
-        for (int k = 0; k < cells[i].n; k++)
-            cells[i].w += cells[i].p[k].w + cells[i].gap[k];
-    }
-    /* 3. greedy rows */
-    const float sep_w = md_text_w(MF_STAT, "|", 0.f), sep_span = sep_gap + sep_w + after_sep;
-    int row_first[MBF_COUNT + 1], nrows = 0;
-    float row_w[MBF_COUNT];
-    for (int i = 0; i < nc; i++)
-        if (nrows == 0 || row_w[nrows - 1] + sep_span + cells[i].w > max_w) /* a new row (never an empty one) */
-            row_first[nrows] = i, row_w[nrows++] = cells[i].w;
+        char rtag[48], ra[20], rb[20];
+        if (v.rin_w && v.rin_h && (v.rin_w != v.rout_w || v.rin_h != v.rout_h))
+        {
+            so_res(ra, sizeof(ra), v.rin_w, v.rin_h);
+            so_res(rb, sizeof(rb), v.rout_w, v.rout_h);
+            snprintf(rtag, sizeof(rtag), "%s→%s", ra, rb);
+        }
         else
-            row_w[nrows - 1] += sep_span + cells[i].w;
-    row_first[nrows] = nc;
-    /* 4. the band behind the rows, as wide as the longest row: black at MB_BG_A (F5e, owner 2026-12-11: lighter than
-     * overlay_mod.cpp's kBgAlpha 180/255, so the game shows through; the text gets md_stext's shadow in step 5 to stay
-     * readable over a bright picture) */
-    float wmax = 0.f;
-    for (int r = 0; r < nrows; r++)
-        wmax = md_max(wmax, row_w[r]);
-    float top = v.bottom ? MB_VIS_BOTTOM - (float)nrows * row_h : 0.f;
-    if (top < 0.f)
-        top = 0.f;
-    {
-        int x0 = (int)(((float)MB_W - wmax) / 2.f - inset), x1 = (int)(((float)MB_W + wmax) / 2.f + inset + 1.f);
-        int y0 = (int)top, y1 = (int)(top + (float)nrows * row_h);
-        md_box(x0, y0, x1, y1);
-        uint16_t bg[4] = {0, 0, 0, 0};
-        md_over(bg, md_rgb{0, 0, 0}, MB_BG_A);
-        for (int y = y0; y < y1; y++)
-            for (int x = x0; x < x1; x++)
-                memcpy(md_px(cv, x, y), bg, 8);
+            so_res(rtag, sizeof(rtag), v.rout_w, v.rout_h);
+        const float rw = md_text_w(MF_STAT, rtag, 0.f);
+        if (R - rw > x + 16.f)
+            md_stext(cv, R - rw, 24.f, rtag, MUTED, 0.f);
     }
-    /* 5. the text: labels in their group's colour, values white (temperatures and fan amber / red as OnionHEN's
-     * level_rgb), the separators light grey (0xBFBFBF), each row centred */
-    for (int r = 0; r < nrows; r++)
+    md_hline(cv, 57.f, 0.8f, L, R, {140, 156, 180}, 0.28f);
+
+    /* 3. row 1: framerates & frametime (FPS / FG / 1%L / FT) */
+    char s0[24], s1[24], s2[24], s3[24];
+    md_num(s0, sizeof(s0), v.real_fps, "");
+    if (v.fg_on && v.total_fps > 0)
+        snprintf(s1, sizeof(s1), "%d", v.total_fps);
+    else
+        snprintf(s1, sizeof(s1), "--");
+    md_num(s2, sizeof(s2), v.low1_fps, "");
+    if (v.ft_x10 > 0)
+        snprintf(s3, sizeof(s3), "%d.%dMS", v.ft_x10 / 10, v.ft_x10 % 10);
+    else
+        snprintf(s3, sizeof(s3), "--");
+    x = so_pair(cv, L, 66.f, "FPS", GREEN, s0, GREEN, 7.f) + 18.f;
+    x = so_pair(cv, x, 66.f, "FG", CYAN, s1, CYAN, 7.f) + 18.f;
+    x = so_pair(cv, x, 66.f, "1%L", AMBER, s2, AMBER, 7.f) + 18.f;
+    (void)so_pair(cv, x, 66.f, "FT", MUTED, s3, VAL, 7.f);
+
+    /* 4. row 2: CPU + GPU */
+    md_num(s0, sizeof(s0), v.cpu_pct, "%");
+    md_num(s1, sizeof(s1), v.cpu_c, "°C");
+    x = so_pair(cv, L, 100.f, "CPU", CYAN, s0, VAL, 10.f) + 12.f;
+    md_stext(cv, x, 100.f, s1, v.cpu_c < 0 ? MUTED : md_level_col(v.cpu_c, 70, 85), 0.f);
+
+    md_num(s0, sizeof(s0), v.gpu_pct, "%");
+    md_num(s1, sizeof(s1), v.gpu_c, "°C");
+    x = so_pair(cv, RCOL, 100.f, "GPU", ORANGE, s0, VAL, 10.f) + 12.f;
+    md_stext(cv, x, 100.f, s1, v.gpu_c < 0 ? MUTED : md_level_col(v.gpu_c, 70, 85), 0.f);
+
+    /* 5. row 3: UPS + SOC / FAN */
+    const char *unames[5] = {"OFF", "TAA", "FSR4.1 LITE", "FSR4.1 FULL", "PSSR"};
+    const char *uname = v.ups >= 0 && v.ups < 5 ? unames[v.ups] : "--";
+    const float uend = so_pair(cv, L, 134.f, "UPS", PURPLE, uname, VAL, 10.f);
+
+    md_num(s0, sizeof(s0), v.power_w, "W");
+    md_num(s1, sizeof(s1), v.fan_pct, "%");
+    const float sx0 = uend + 16.f > RCOL ? uend + 16.f : RCOL;
+    x = so_pair(cv, sx0, 134.f, "SOC", GOLD, s0, VAL, 10.f) + 12.f;
+    const float fw = md_text_w(MF_STAT, "FAN", 0.f) + 7.f + md_text_w(MF_STAT, s1, 0.f);
+    if (x + fw <= R)
+        (void)so_pair(cv, x, 134.f, "FAN", MUTED, s1, v.fan_pct < 0 ? MUTED : md_level_col(v.fan_pct, 70, 90), 7.f);
+    else if (x + md_text_w(MF_STAT, s1, 0.f) <= R)
+        md_stext(cv, x, 134.f, s1, v.fan_pct < 0 ? MUTED : md_level_col(v.fan_pct, 70, 90), 0.f);
+
+    /* 6. row 4: live frametime sparkline (0..50 ms over y = 172..224) */
+    const float gx0 = L, gx1 = R, gy0 = 172.f, gy1 = 224.f, gh = gy1 - gy0;
+    md_hline(cv, gy1, 0.7f, gx0, gx1, {120, 136, 160}, 0.22f);
+    md_hline(cv, gy0 + 0.5f * gh, 0.6f, gx0, gx1, {120, 136, 160}, 0.08f);
+    const int n = v.ft_count > SO_FT_N ? SO_FT_N : v.ft_count;
+    if (n < 2)
     {
-        float x = ((float)MB_W - row_w[r]) / 2.f;
-        if (x < inset)
-            x = inset;
-        const float y = top + (float)r * row_h + margin_top;
-        for (int i = row_first[r]; i < row_first[r + 1]; i++)
+        md_hline(cv, gy1 - 1.f, 1.1f, gx0, gx1, GREEN, 0.75f);
+        return;
+    }
+    float pxv[SO_FT_N], pyv[SO_FT_N];
+    for (int i = 0; i < n; i++)
+    {
+        float ms = (float)v.ft_hist[i] * 0.1f;
+        if (ms < 0.f)
+            ms = 0.f;
+        if (ms > 50.f)
+            ms = 50.f;
+        pxv[i] = gx0 + (float)i * (gx1 - gx0) / (float)(n - 1);
+        pyv[i] = gy1 - (ms / 50.f) * gh;
+    }
+    const int ix0 = (int)gx0, ix1 = (int)gx1 + 1, iy0 = (int)gy0 - 2, iy1 = (int)gy1 + 2;
+    for (int i = 0; i < n - 1; i++)
+    {
+        const float ax = pxv[i], ay = pyv[i], bx = pxv[i + 1], by = pyv[i + 1];
+        int sx0 = (int)ax - 2, sx1 = (int)bx + 3;
+        if (sx0 < ix0)
+            sx0 = ix0;
+        if (sx1 > ix1)
+            sx1 = ix1;
+        for (int sx = sx0; sx < sx1; sx++)
         {
-            if (i > row_first[r])
+            const float fx = (float)sx + 0.5f;
+            const float t = bx > ax + 1e-4f ? md_clip01((fx - ax) / (bx - ax)) : 0.f;
+            const float sy = ay + (by - ay) * t;
+            for (int sy_i = iy0; sy_i < iy1; sy_i++)
             {
-                x += sep_gap;
-                mb_text(cv, x, y, "|", md_rgb{191, 191, 191});
-                x += sep_w + after_sep;
-            }
-            const cell &c = cells[i];
-            for (int k = 0; k < c.n; k++)
-            {
-                mb_text(cv, x, y, c.p[k].text, c.p[k].k);
-                x += c.p[k].w + c.gap[k];
+                const float fy = (float)sy_i + 0.5f;
+                uint16_t *c = md_px(cv, sx, sy_i);
+                if (fy > sy && fy <= gy1)
+                    md_over(c, GREEN, 0.14f * (1.f - (fy - sy) / (gy1 - sy + 1.f)));
+                const float d = md_dist_seg(fx, fy, ax, ay, bx, by);
+                if (d < 1.8f)
+                    md_over(c, GREEN, md_clip01(1.45f - d));
             }
         }
     }
-    return nrows;
 }
 
 /* ---- the display layout ---- */

@@ -1,132 +1,95 @@
-/* Host test of the F4z stats bar's layout (native/m3b3/menu_draw.h md_render_bar). Build with
- * -fsanitize=address,undefined: a cell's pieces past its arrays are an out-of-bounds index there.
- *
- * The console case (2026-12-10, F4z on the owner's base PS5): the bar switched on before the first sensor readings and
- * before rstat's first frame, so CPU / GPU / FAN / DRAW / PRIM / APU had no value. A field without a value is left out,
- * and the PERF fields around them (FRAME, REAL, GEN, RENDER, UPS, OUT) then joined one cell: 12 pieces in a cell of 8.
- * The 10th piece's width (UPS "OFF 1080p -> 1440p", 288.5 px) landed on the cell's count, and the next write went to
- * 0x318c103ac: SIGSEGV in menu_thread. This test draws the bar with every mix of fields present and absent (F5f: GPU %
- * too - three values in the GPU cell). */
+/* Host test of the FloridaPerf Stats card & top-right status banner (native/m3b3/menu_draw.h). Build with
+ * -fsanitize=address,undefined to verify bounds across missing, typical, and worst-case telemetry & sparklines. */
 #include <stdio.h>
 #include <stdlib.h>
 
 #include "../menu_draw.h"
 
-static uint16_t g_cv[(size_t)MB_W * MB_H * 4u];
+static uint16_t g_cv[(size_t)SO_W * SO_H * 4u];
+static uint16_t g_bcv[(size_t)MS_W * MS_H * 4u];
 static int g_fail = 0;
 static long g_checks = 0;
 
-static void check(bool ok, const char *what, unsigned mask, int bottom)
+static void check(bool ok, const char *what, int tag)
 {
     g_checks++;
     if (!ok)
     {
         if (g_fail < 20)
-            printf("FAIL: %s (fields %#06x, bottom %d)\n", what, mask, bottom);
+            printf("FAIL: %s (case %d)\n", what, tag);
         g_fail++;
     }
 }
 
-enum
+static uint16_t px_alpha(const uint16_t *cv, int w, int x, int y)
 {
-    B_FRAME = 1u << 0,
-    B_REAL = 1u << 1,
-    B_GEN0 = 1u << 2, /* GEN "0.0": the F4 numbers are fresh and frame generation is off */
-    B_CPU_C = 1u << 3,
-    B_CPU_PCT = 1u << 4,
-    B_GPU_C = 1u << 5,
-    B_GPU_MHZ = 1u << 6,
-    B_FAN = 1u << 7,
-    B_RENDER = 1u << 8,
-    B_DRAW = 1u << 9,
-    B_PRIM = 1u << 10,
-    B_UPS = 1u << 11,
-    B_APU = 1u << 12,
-    B_OUT = 1u << 13,
-    B_GPU_PCT = 1u << 14, /* F5f: GPU busy %, a second cont field under GPU */
-    B_ALL = (1u << 15) - 1u
-};
-
-static md_stats_view view(unsigned m, int bottom)
-{
-    md_stats_view v = {};
-    v.real_fps = v.total_fps = -1;
-    v.cpu_c = v.gpu_c = v.cpu_pct = v.gpu_mhz = v.fan_pct = v.power_w = -1;
-    v.f4 = true;
-    v.fg_on = !(m & B_GEN0); /* fg on: GEN only from FRAME and REAL together */
-    if (m & B_FRAME)
-        v.frame_x100 = 11988;
-    if (m & B_REAL)
-        v.real_x100 = 3996;
-    if (m & B_CPU_C)
-        v.cpu_c = 66;
-    if (m & B_CPU_PCT)
-        v.cpu_pct = 26;
-    if (m & B_GPU_C)
-        v.gpu_c = 61;
-    if (m & B_GPU_MHZ)
-        v.gpu_mhz = 2230;
-    if (m & B_FAN)
-        v.fan_pct = 93; /* red: the level colour path too */
-    if (m & B_RENDER)
-        v.rin_w = 1920, v.rin_h = 1080;
-    if (m & B_DRAW)
-        v.draws = 7214, v.dapx = 6;
-    if (m & B_PRIM)
-        v.prims = 2354000, v.papx = 7;
-    if (m & B_UPS)
-        v.ups = 0, v.rout_w = 2560, v.rout_h = 1440, v.ul = 2; /* "OFF 1080p -> 1440p (NOT APPLIED)": the longest */
-    if (m & B_APU)
-        v.power_w = 131;
-    if (m & B_OUT)
-        v.hdr = 1;
-    if (m & B_GPU_PCT)
-        v.gpu_pct = 100; /* the widest */
-    v.bottom = bottom != 0;
-    return v;
+    return cv[((size_t)y * (size_t)w + (size_t)x) * 4u + 3u];
 }
 
-int main()
+int main(void)
 {
-    /* 1. the console's case first, by itself */
+    /* 1. Geometry bounds on 4K tile grid (30 x 17 tiles = 3840 x 2176) */
+    check(SO_TX0 == 1u && SO_TY0 == 2u, "overlay anchored under GTA VI top-left status bars", 1);
+    check(SO_TX0 + SO_TW <= MD_TX0, "overlay left of right-aligned menu", 1);
+    check(SO_TY0 + SO_TH <= 17u, "overlay fits inside 4K display buffer height", 1);
+    check(MS_BTX0 + MS_TW == MD_BUF_TPR, "banner flush top-right", 1);
+
+    /* 2. Empty / warming-up telemetry (all sensors absent, 0/1 frametime samples) */
     {
-        const unsigned m = B_FRAME | B_REAL | B_RENDER | B_UPS | B_OUT;
-        md_stats_view v = view(m, 1);
-        v.fg_on = false; /* GEN "0.0" as on the console (Frame gen off at that launch) */
-        const int rows = md_render_bar(g_cv, v);
-        check(rows >= 1 && rows <= 3, "the console's case (no sensors, no DRAW / PRIM / APU) draws 1-3 rows", m, 1);
+        md_stats_view v = {};
+        v.real_fps = v.total_fps = v.low1_fps = v.ft_x10 = -1;
+        v.cpu_c = v.gpu_c = v.cpu_pct = v.gpu_pct = v.gpu_mhz = v.fan_pct = v.power_w = v.ups = -1;
+        md_render_stats_card(g_cv, v);
+        check(px_alpha(g_cv, SO_W, 300, 128) > 0, "translucent card alpha non-zero inside panel", 2);
+        check(px_alpha(g_cv, SO_W, 0, 0) == 0, "transparent outside panel corner", 2);
+        check(px_alpha(g_cv, SO_W, SO_W - 1, SO_H - 1) == 0, "transparent outside bottom-right margin", 2);
+        v.ft_count = 1;
+        v.ft_hist[0] = 250;
+        md_render_stats_card(g_cv, v);
+        check(px_alpha(g_cv, SO_W, 300, 223) > 0, "single-sample flat baseline rendered", 2);
     }
-    /* F5f: GPU NN% alone (a cont field with no GPU label before it shows its own), and out-of-range values left out */
+
+    /* 3. Typical 40->80 Base PS5 1080p->1440p FSR4.1 LITE + spiky frametime waveform */
     {
-        md_stats_view v = view(B_GPU_PCT, 0);
-        check(md_render_bar(g_cv, v) == 1, "GPU % alone: one row", B_GPU_PCT, 0);
-        v.gpu_pct = 101;
-        check(md_render_bar(g_cv, v) == 0, "GPU % over 100: not shown", B_GPU_PCT, 0);
-        v.gpu_pct = -1;
-        check(md_render_bar(g_cv, v) == 0, "GPU % unknown: not shown", B_GPU_PCT, 0);
+        md_stats_view v = {};
+        v.real_fps = 40, v.total_fps = 80, v.low1_fps = 36, v.ft_x10 = 250;
+        v.cpu_c = 65, v.cpu_pct = 54, v.gpu_c = 70, v.gpu_pct = 92, v.gpu_mhz = 2230;
+        v.fan_pct = 45, v.power_w = 192, v.ups = UPS_FSR4, v.fg_on = true;
+        v.rin_w = 1920, v.rin_h = 1080, v.rout_w = 2560, v.rout_h = 1440;
+        v.ft_count = SO_FT_N;
+        for (int i = 0; i < SO_FT_N; i++)
+            v.ft_hist[i] = (uint16_t)(i == 40 ? 600 : (i % 6 == 0 ? 333 : 248));
+        md_render_stats_card(g_cv, v);
+        check(px_alpha(g_cv, SO_W, 40, 21) > 0, "header text drawn inside card", 3);
     }
-    /* 2. every mix of fields, top and bottom */
-    for (unsigned m = 0; m <= B_ALL; m++)
+
+    /* 4. Worst-case widths across every upscaler and clamped huge/zero frametimes */
+    for (int u = -1; u < UPS_COUNT; u++)
     {
-        const int bottom = (int)(m & 1u) ^ (int)((m >> 7) & 1u);
-        const md_stats_view v = view(m, bottom);
-        const int rows = md_render_bar(g_cv, v);
-        /* a bar with any value shows at least one row; the bar's tile row has room for three */
-        const bool any = (m & ~(unsigned)B_GEN0) != 0 || !v.fg_on;
-        check(any ? rows >= 1 : rows == 0, "rows when values are there (none when there is none)", m, bottom);
-        check(rows <= 3, "at most three rows (one tile row, 42 px each)", m, bottom);
+        md_stats_view v = {};
+        v.real_fps = 120, v.total_fps = 120, v.low1_fps = 99, v.ft_x10 = 166;
+        v.cpu_c = 95, v.cpu_pct = 100, v.gpu_c = 95, v.gpu_pct = 100, v.gpu_mhz = 2230;
+        v.fan_pct = 100, v.power_w = 250, v.ups = u, v.fg_on = (u % 2) == 0;
+        v.rin_w = 1920, v.rin_h = 1080, v.rout_w = 3840, v.rout_h = 2160;
+        v.ft_count = SO_FT_N;
+        for (int i = 0; i < SO_FT_N; i++)
+            v.ft_hist[i] = (uint16_t)(i % 2 ? 0 : 1200);
+        md_render_stats_card(g_cv, v);
+        check(px_alpha(g_cv, SO_W, SO_W - 1, 100) == 0, "no text bleed past right canvas edge", 10 + u);
     }
-    /* F5h: GEN with x4's fallback after it ("30.0 (X2/30)"), every mix again */
-    for (unsigned m = 0; m <= B_ALL; m++)
+
+    /* 5. Status banner rendering */
+    md_render_banner(g_bcv, "FLORIDAPERF ON", "40 REAL  80 TOTAL");
+    check(px_alpha(g_bcv, MS_W, MS_W - 30, 30) > 0, "banner text drawn on right edge", 5);
+
+    /* 6. Verify every MF_STAT character needed by the card exists */
+    static const char *const k_req = "FLORIDAPERF STATS FPS FG 1%L FT MS CPU GPU UPS SOC FAN OFF TAA FSR4.1 LITE FULL PSSR 0123456789°C→px.-";
+    for (const char *p = k_req; *p;)
     {
-        const int bottom = (int)(m & 1u) ^ (int)((m >> 7) & 1u);
-        md_stats_view v = view(m, bottom);
-        v.f5h = true;
-        const int rows = md_render_bar(g_cv, v);
-        const bool any = (m & ~(unsigned)B_GEN0) != 0 || !v.fg_on;
-        check(any ? rows >= 1 : rows == 0, "F5h: rows when values are there", m, bottom);
-        check(rows <= 3, "F5h: at most three rows with GEN's (X2/30)", m, bottom);
+        const uint32_t cp = md_utf8(p);
+        check(md_glyph(MF_STAT, cp) != nullptr, "required MF_STAT glyph present", (int)cp);
     }
+
     if (g_fail)
     {
         printf("statbar_test: FAIL (%d of %ld checks)\n", g_fail, g_checks);

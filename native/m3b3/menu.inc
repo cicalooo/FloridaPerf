@@ -1035,7 +1035,7 @@ static void menu_read_values(void)
     g_ival[IT_FAN] = fan_from_switches([](const char *name, void *) { return flag_on(name) ? 1 : 0; }, nullptr);
     g_ival[IT_ULKEEP] = flag_on("upscale-keep") ? 1 : 0;
     g_ival[IT_LIGHTGFX] = flag_on("patch-lightgfx-off") ? 1 : 0;
-    g_ival[IT_OVERLAY] = (flag_on("stats") ? OVL_STATS : 0) | (flag_on("patch-fpscounter") ? OVL_GAME : 0);
+    g_ival[IT_OVERLAY] = flag_on("stats") ? OVL_STATS : OVL_OFF;
     g_ival[IT_BLUR] = flag_on("patch-noblur-off") ? BLUR_ON : BLUR_OFF;
     g_ival[IT_SKIPINTRO] = flag_on("patch-skipintro") ? 1 : 0;
     g_ival[IT_WEATHER] = flag_on("patch-weather") ? 1 : 0;
@@ -1124,8 +1124,7 @@ static void menu_write_switches(void)
     flag_set("upscale-keep", g_ival[IT_ULKEEP] == 1);
     flag_set("patch-lightgfx-off", g_ival[IT_LIGHTGFX] == 1);
     flag_set("patch-lightgfx", g_ival[IT_LIGHTGFX] == 0);
-    flag_set("stats", (g_ival[IT_OVERLAY] & OVL_STATS) != 0);
-    flag_set("patch-fpscounter", (g_ival[IT_OVERLAY] & OVL_GAME) != 0);
+    flag_set("stats", g_ival[IT_OVERLAY] == OVL_STATS);
     flag_set("patch-noblur-off", g_ival[IT_BLUR] == BLUR_ON);
     flag_set("patch-noblur", g_ival[IT_BLUR] == BLUR_OFF);
     flag_set("patch-skipintro", g_ival[IT_SKIPINTRO] == 1);
@@ -1448,20 +1447,22 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
  * the length of one frame copy; the menu thread converts into the other one and then swaps (front). ---- */
 struct menu_pic
 {
-    uint16_t *cv;          /* the canvas (md_render / md_render_stats) */
+    uint16_t *cv;          /* the canvas (md_render / md_render_stats_card / md_render_banner) */
     uint32_t *col[2];      /* two finished pictures in the display format (md_convert) */
     uint8_t *alpha[2];
     volatile bool hdr[2];  /* the format each was converted to */
     volatile int front;    /* the picture to show (-1: none yet) */
     volatile int reading;  /* the picture the present thread is blending from */
-    volatile int kind[2];  /* F4z, the stats picture: what each was drawn as (menu_bar_kind: 0 corner, 1 / 2 the bar) */
 };
-static menu_pic g_mpic = {nullptr, {}, {}, {}, -1, -1, {}}; /* the menu */
-static menu_pic g_spic = {nullptr, {}, {}, {}, -1, -1, {}}; /* the stats overlay: F4z's bar, or the corner one */
-static menu_pic g_bpic = {nullptr, {}, {}, {}, -1, -1, {}}; /* the status banner (its own picture, the corner overlay's size) */
+static menu_pic g_mpic = {nullptr, {}, {}, {}, -1, -1}; /* the menu */
+static menu_pic g_spic = {nullptr, {}, {}, {}, -1, -1}; /* FloridaPerf Stats card */
+static menu_pic g_bpic = {nullptr, {}, {}, {}, -1, -1}; /* status banner (top right) */
 static volatile int g_mstat_real = -1, g_mstat_gen = -1; /* fps for the status chips and the overlay; -1 measuring */
 static volatile uint32_t g_mstat_seq = 0;
 static uint64_t g_mstat_t = 0, g_mstat_real0 = 0, g_mstat_gen0 = 0;
+static uint16_t g_ft_ring[SO_FT_N];
+static volatile uint64_t g_ft_w = 0;
+static uint64_t g_ft_prev_tsc = 0, g_ft_prev_real = 0;
 static int g_mthread_rc = -99;
 static bool g_malloc_failed = false;
 static volatile bool g_mmem_ready = false;
@@ -1492,10 +1493,9 @@ static int pic_back(menu_pic &p)
         usleep(200);
     return back;
 }
-static void pic_publish(menu_pic &p, int i, bool hdr, int kind = 0)
+static void pic_publish(menu_pic &p, int i, bool hdr)
 {
     p.hdr[i] = hdr;
-    p.kind[i] = kind;
     __atomic_store_n(&p.front, i, __ATOMIC_SEQ_CST);
 }
 static void pic_hide(menu_pic &p)
@@ -1507,20 +1507,16 @@ static void pic_hide(menu_pic &p)
 #define MENU_CV_BYTES ((size_t)MD_W * MD_H * 8u)
 #define MENU_COL_BYTES ((size_t)MD_TILES * MD_TILE_TEXELS * 4u)
 #define MENU_ALPHA_BYTES ((size_t)MD_TILES * MD_TILE_TEXELS)
-/* F4z: the stats pictures hold the bar's 18 tiles (MB_W x MB_H; the corner overlay of statbar-old takes their first
- * 6), the banner keeps the corner size. ONE canvas for all three: each picture is drawn and converted in one go on the
- * menu thread (menu_thread), so no two need it at the same time - 24 576 KiB in all (F4y: 24 192). */
-#define STATS_COL_BYTES ((size_t)MB_TW * MD_TILE_TEXELS * 4u)
-#define STATS_ALPHA_BYTES ((size_t)MB_TW * MD_TILE_TEXELS)
+#define STATS_COL_BYTES ((size_t)SO_TW * SO_TH * MD_TILE_TEXELS * 4u)
+#define STATS_ALPHA_BYTES ((size_t)SO_TW * SO_TH * MD_TILE_TEXELS)
 #define BANNER_COL_BYTES ((size_t)MS_TW * MS_TH * MD_TILE_TEXELS * 4u)
 #define BANNER_ALPHA_BYTES ((size_t)MS_TW * MS_TH * MD_TILE_TEXELS)
-static_assert(MENU_CV_BYTES >= (size_t)MB_W * MB_H * 8u && MENU_CV_BYTES >= (size_t)MS_W * MS_H * 8u,
-              "the shared canvas holds the bar and the corner overlay");
-static_assert(MB_TW >= MS_TW * MS_TH && MB_H == 128, "the corner overlay's tiles fit the bar's pictures");
+static_assert(MENU_CV_BYTES >= (size_t)SO_W * SO_H * 8u && MENU_CV_BYTES >= (size_t)MS_W * MS_H * 8u,
+              "the shared canvas holds the stats card and banner");
 #define MENU_MEM_BYTES                                                                                                 \
     (MENU_CV_BYTES + 2u * MENU_COL_BYTES + 2u * MENU_ALPHA_BYTES + 2u * STATS_COL_BYTES + 2u * STATS_ALPHA_BYTES +     \
      2u * BANNER_COL_BYTES + 2u * BANNER_ALPHA_BYTES + 64u)
-static_assert(MENU_MEM_BYTES == 25165888u, "24576 KiB (THIET-KE-F4Z 7.5)");
+static_assert(MENU_MEM_BYTES <= 25165888u, "within the 24 MiB menu/overlay memory budget");
 /* the canvas and all six pictures out of one block (every part a multiple of 64 bytes) */
 static void menu_carve(void *mem)
 {
@@ -1736,21 +1732,73 @@ static void stats_inproc(md_stats_view &v, char *why, size_t why_n)
 
 static void stats_sample(md_stats_view &v)
 {
+    static md_stats_view s_sens = {};
+    static uint64_t s_sens_t = 0;
+    const uint64_t now = tsc();
+    if (s_sens_t == 0 || TSC_NS(s_sens_t, now) >= 1000000000ull)
+    {
+        s_sens_t = now;
+        s_sens.cpu_c = s_sens.gpu_c = s_sens.cpu_pct = s_sens.gpu_mhz = s_sens.fan_pct = s_sens.power_w = -1;
+        char why[256] = "from the auto-launcher's readings";
+        if (!stats_from_file(s_sens))
+        {
+            if (!g_ms_inproc_dead)
+                stats_inproc(s_sens, why, sizeof(why));
+            else
+                snprintf(why, sizeof(why), "no readings: the game process may not read the sensors, and no auto-launcher "
+                                           "is writing %s", SENSORS_PATH);
+        }
+        if (++g_ms_samples == 3 || g_ms_samples % 600 == 0)
+            flog("/data/ps5-framegen-logs/ps5-worker.txt",
+                 "stats: cpu %d C %d %% | gpu %d C %d MHz | fan %d %% | power %d W (%s)\n", s_sens.cpu_c,
+                 s_sens.cpu_pct, s_sens.gpu_c, s_sens.gpu_mhz, s_sens.fan_pct, s_sens.power_w, why);
+    }
+    v = s_sens;
     v.real_fps = g_mstat_real;
     v.total_fps = g_mstat_real >= 0 && g_mstat_gen >= 0 ? g_mstat_real + g_mstat_gen : -1;
-    v.cpu_c = v.gpu_c = v.cpu_pct = v.gpu_mhz = v.fan_pct = v.power_w = -1;
-    char why[256] = "from the auto-launcher's readings";
-    if (!stats_from_file(v))
+    v.low1_fps = -1;
+    v.ft_x10 = -1;
+    v.gpu_pct = -1;
+    v.ups = g_ival[IT_UPSCALER];
+    v.fg_on = g_mstat_gen > 0;
+    const uint64_t fw = __atomic_load_n(&g_ft_w, __ATOMIC_ACQUIRE);
+    const int n = fw >= (uint64_t)SO_FT_N ? SO_FT_N : (int)fw;
+    v.ft_count = n;
+    if (n > 0)
     {
-        if (!g_ms_inproc_dead)
-            stats_inproc(v, why, sizeof(why));
-        else
-            snprintf(why, sizeof(why), "no readings: the game process may not read the sensors, and no auto-launcher "
-                                       "is writing %s", SENSORS_PATH);
+        const uint64_t start = fw - (uint64_t)n;
+        uint16_t sorted[SO_FT_N];
+        for (int i = 0; i < n; i++)
+        {
+            const uint16_t val = g_ft_ring[(start + (uint64_t)i) % SO_FT_N];
+            v.ft_hist[i] = val;
+            sorted[i] = val;
+        }
+        const int tail = n >= 4 ? 4 : n;
+        uint32_t sum = 0;
+        for (int i = n - tail; i < n; i++)
+            sum += v.ft_hist[i];
+        v.ft_x10 = (int)((sum + (uint32_t)tail / 2u) / (uint32_t)tail);
+        if (n >= 10)
+        {
+            for (int i = 1; i < n; i++)
+            {
+                const uint16_t k = sorted[i];
+                int j = i - 1;
+                while (j >= 0 && sorted[j] > k)
+                    sorted[j + 1] = sorted[j], j--;
+                sorted[j + 1] = k;
+            }
+            const int idx = n - 1 - (n / 100);
+            const uint32_t ft99 = sorted[idx] ? sorted[idx] : 1u;
+            int low1 = (int)((10000u + ft99 / 2u) / ft99);
+            if (low1 < 1)
+                low1 = 1;
+            v.low1_fps = low1;
+        }
     }
-    if (++g_ms_samples == 3 || g_ms_samples % 600 == 0) /* at the start, then every ~10 min */
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "stats: cpu %d C %d %% | gpu %d C %d MHz | fan %d %% | power %d W (%s)\n", v.cpu_c,
-             v.cpu_pct, v.gpu_c, v.gpu_mhz, v.fan_pct, v.power_w, why);
+    if (v.ft_x10 <= 0 && v.real_fps > 0)
+        v.ft_x10 = (10000 + v.real_fps / 2) / v.real_fps;
 }
 
 /* ---- F4z: the numbers of /data/ps5-fg-status.txt for the stats bar. F4's status thread (fsr4_f4.inc) puts the values
@@ -1794,111 +1842,18 @@ static void menu_bar_fill(md_stats_view &v)
     menu_bar_f4 b;
     if (menu_bar_f4_get(b))
     {
-        v.f4 = true;
-        v.real_x100 = b.real_x100, v.frame_x100 = b.total_x100, v.fg_on = b.fg;
-        v.ups = b.ups, v.ul = b.ul;
+        if (b.real_x100)
+            v.real_fps = (int)((b.real_x100 + 50u) / 100u);
+        if (b.total_x100)
+            v.total_fps = (int)((b.total_x100 + 50u) / 100u);
+        v.fg_on = b.fg;
+        if (b.ups >= 0)
+            v.ups = b.ups;
         v.rin_w = b.rin_w, v.rin_h = b.rin_h, v.rout_w = b.rout_w, v.rout_h = b.rout_h;
-        v.draws = b.draws, v.dapx = b.dapx;
-        v.prims = b.prims, v.papx = b.papx;
         v.gpu_pct = b.gpu_pct;
-        v.f5h = b.f5h;
     }
-    v.hdr = menu_hdr_now() ? 1 : 0;
-}
-static bool menu_ci_eq(const char *a, const char *b)
-{
-    for (; *a && *b; a++, b++)
-        if ((*a | 0x20) != (*b | 0x20))
-            return false;
-    return *a == *b;
-}
-static char *menu_trim(char *s)
-{
-    while (*s == ' ' || *s == '\t')
-        s++;
-    size_t n = strlen(s);
-    while (n && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\r'))
-        s[--n] = 0;
-    return s;
-}
-/* OnionHEN Mod's game monitor bar is on at the top: /data/OnionHEN/config.ini [overlay] enabled / edge, with its
- * defaults (settings.hpp: enabled true, top) for keys it does not hold. The file says the setting, not that the bar
- * shows now. */
-static bool menu_onion_bar_top(void)
-{
-    static char b[16384]; /* the menu thread's alone */
-    const int fd = open("/data/OnionHEN/config.ini", O_RDONLY);
-    if (fd < 0)
-        return false;
-    const ssize_t n = read(fd, b, sizeof(b) - 1);
-    close(fd);
-    if (n <= 0)
-        return false;
-    b[n] = 0;
-    bool in = false, enabled = true, top = true;
-    for (char *l = b; l && *l;)
-    {
-        char *e = strchr(l, '\n');
-        if (e)
-            *e = 0;
-        char *t = menu_trim(l);
-        if (*t == '[')
-            in = menu_ci_eq(t, "[overlay]");
-        else if (in && *t != '#' && *t != ';')
-        {
-            char *eq = strchr(t, '=');
-            if (eq)
-            {
-                *eq = 0;
-                const char *k = menu_trim(t), *v = menu_trim(eq + 1);
-                if (menu_ci_eq(k, "enabled"))
-                    enabled = menu_ci_eq(v, "true") || menu_ci_eq(v, "yes") || menu_ci_eq(v, "on") || !strcmp(v, "1")
-                                  ? true
-                              : menu_ci_eq(v, "false") || menu_ci_eq(v, "no") || menu_ci_eq(v, "off") || !strcmp(v, "0")
-                                  ? false
-                                  : enabled;
-                else if (menu_ci_eq(k, "edge"))
-                    top = menu_ci_eq(v, "top") ? true : menu_ci_eq(v, "bottom") ? false : top;
-            }
-        }
-        l = e ? e + 1 : nullptr;
-    }
-    return enabled && top;
-}
-/* where the stats picture goes: 0 the corner overlay (F4y's), 1 the bar at the top centre, 2 at the bottom centre;
- * looked at every 5 s at most, said in the log when it changes */
-static int menu_bar_kind(void)
-{
-    static int kind = -1, said = -1;
-    static uint64_t t = 0;
-    const uint64_t now = tsc();
-    if (kind >= 0 && TSC_NS(t, now) < 5000000000ull)
-        return kind;
-    t = now;
-    int k, why;
-    if (flag_on("statbar-old"))
-        k = 0, why = 0;
-    else if (flag_on("statbar-top"))
-        k = 1, why = 1;
-    else if (flag_on("statbar-bottom"))
-        k = 2, why = 2;
-    else if (menu_onion_bar_top())
-        k = 2, why = 3;
-    else
-        k = 1, why = 4;
-    if (why != said)
-    {
-        static const char *const say[5] = {
-            "OFF - the corner overlay (/data/ps5-fg-statbar-old)",
-            "OnionHEN look, 2304x128, top centre (/data/ps5-fg-statbar-top)",
-            "OnionHEN look, 2304x128, bottom centre (/data/ps5-fg-statbar-bottom)",
-            "OnionHEN look, 2304x128, bottom centre (OnionHEN Mod's bar is on at the top)",
-            "OnionHEN look, 2304x128, top centre"};
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "stats bar: %s\n", say[why]);
-        said = why;
-    }
-    kind = k;
-    return k;
+    if (v.real_fps > 0 && v.low1_fps > v.real_fps)
+        v.low1_fps = v.real_fps;
 }
 
 static void *menu_thread(void *arg)
@@ -1978,35 +1933,23 @@ static void *menu_thread(void *arg)
         if (note && (__atomic_load_n(&g_bpic.front, __ATOMIC_SEQ_CST) < 0 || g_note_seq != b_drawn_seq ||
                      (int)hdr != b_drawn_hdr))
         {
-            md_stats_view bv = {};
-            bv.rows = false, bv.right = true, bv.note1 = g_note[0], bv.note2 = g_note[1];
-            md_render_stats(g_bpic.cv, bv);
+            md_render_banner(g_bpic.cv, g_note[0], g_note[1]);
             const int back = pic_back(g_bpic);
             md_convert(g_bpic.cv, g_bpic.col[back], g_bpic.alpha[back], hdr, MS_W, MS_H);
             pic_publish(g_bpic, back, hdr);
             b_drawn_seq = g_note_seq, b_drawn_hdr = hdr;
         }
-        static int s_drawn_kind = -1;
-        const int kind = stats ? menu_bar_kind() : s_drawn_kind; /* F4z: the bar (1 top, 2 bottom) or the corner (0) */
         if (stats && (__atomic_load_n(&g_spic.front, __ATOMIC_SEQ_CST) < 0 || st != s_drawn_stat ||
-                      (int)hdr != s_drawn_hdr || TSC_NS(s_drawn_t, now) >= 1000000000ull || kind != s_drawn_kind))
+                      (int)hdr != s_drawn_hdr || TSC_NS(s_drawn_t, now) >= 250000000ull))
         {
             md_stats_view sv = {};
             stats_sample(sv);
-            uint32_t w = MS_W, h = MS_H;
-            if (kind)
-            {
-                menu_bar_fill(sv);
-                sv.bottom = kind == 2;
-                (void)md_render_bar(g_spic.cv, sv);
-                w = MB_W, h = MB_H;
-            }
-            else
-                md_render_stats(g_spic.cv, sv);
+            menu_bar_fill(sv);
+            md_render_stats_card(g_spic.cv, sv);
             const int back = pic_back(g_spic);
-            md_convert(g_spic.cv, g_spic.col[back], g_spic.alpha[back], hdr, w, h);
-            pic_publish(g_spic, back, hdr, kind);
-            s_drawn_stat = st, s_drawn_hdr = hdr, s_drawn_t = now, s_drawn_kind = kind;
+            md_convert(g_spic.cv, g_spic.col[back], g_spic.alpha[back], hdr, SO_W, SO_H);
+            pic_publish(g_spic, back, hdr);
+            s_drawn_stat = st, s_drawn_hdr = hdr, s_drawn_t = now;
             g_srenders++;
         }
         /* the menu: when something on it changed */
@@ -2084,9 +2027,7 @@ static void menu_frame_copy(void *dst, const void *src, size_t bytes, bool gpu_s
         stats_claimed = true;
         if (f >= 0 && g_spic.hdr[f] == hdr)
         {
-            const int k = g_spic.kind[f]; /* F4z: the bar's one tile row (top or bottom centre), or the corner */
-            ly[n++] = k ? md_layer{MB_TX0, k == 2 ? MB_TY_BOTTOM : MB_TY_TOP, MB_TW, 1u, g_spic.col[f], g_spic.alpha[f], hdr}
-                        : md_layer{MS_TX0, MS_TY0, MS_TW, MS_TH, g_spic.col[f], g_spic.alpha[f], hdr};
+            ly[n++] = md_layer{SO_TX0, SO_TY0, SO_TW, SO_TH, g_spic.col[f], g_spic.alpha[f], hdr};
             layers |= 2u;
         }
     }
@@ -2135,9 +2076,30 @@ static void menu_status(uint64_t real_flips, uint64_t gen_shown)
     {
         g_mstat_t = 0;
         g_mstat_real = g_mstat_gen = -1;
+        g_ft_prev_tsc = 0;
         return;
     }
     const uint64_t now = tsc();
+    if (real_flips != g_ft_prev_real)
+    {
+        if (g_ft_prev_tsc != 0 && now > g_ft_prev_tsc)
+        {
+            const uint64_t dt_ns = TSC_NS(g_ft_prev_tsc, now);
+            if (dt_ns < 500000000ull)
+            {
+                uint64_t t10 = (dt_ns + 50000ull) / 100000ull;
+                if (t10 < 1u)
+                    t10 = 1u;
+                if (t10 > 1000u)
+                    t10 = 1000u;
+                const uint64_t w = g_ft_w;
+                g_ft_ring[w % SO_FT_N] = (uint16_t)t10;
+                __atomic_store_n(&g_ft_w, w + 1u, __ATOMIC_RELEASE);
+            }
+        }
+        g_ft_prev_tsc = now;
+        g_ft_prev_real = real_flips;
+    }
     if (!g_mstat_t)
     {
         g_mstat_t = now, g_mstat_real0 = real_flips, g_mstat_gen0 = gen_shown;

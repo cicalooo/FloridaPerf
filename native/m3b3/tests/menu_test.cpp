@@ -253,6 +253,11 @@ static void test_structure(void)
     CHECK(g_md_rcount[0] <= MD_MAX_ITEMS, "main has %d rows", g_md_rcount[0]);
     CHECK(MD_TX0 + MD_TW == MD_BUF_TPR, "menu flush right-aligned to display buffer (%u + %u == %u)",
           MD_TX0, MD_TW, MD_BUF_TPR);
+    CHECK(SO_TX0 == 1u && SO_TY0 == 2u && SO_TX0 + SO_TW <= MD_TX0,
+          "stats overlay anchored under top-left HUD and left of menu");
+    CHECK(MD_IT[IT_OVERLAY].nvals == 2 && strcmp(MD_IT[IT_OVERLAY].vals[0], "OFF") == 0 &&
+              strcmp(MD_IT[IT_OVERLAY].vals[1], "ON") == 0,
+          "single FloridaPerf Stats overlay toggle (OFF / ON)");
     CHECK(strcmp(MD_UPS_NAMES[UPS_FSR4], "FSR4.1 LITE") == 0, "clean FSR4.1 LITE upscaler label");
     CHECK(strcmp(MD_UPS_NAMES[UPS_FSR4FULL], "FSR4.1 FULL") == 0, "clean FSR4.1 FULL upscaler label");
     static const char *const k_stat_ups[] = {"FSR4.1 LITE", "FSR4.1 FULL", "GAME TAA", "NATIVE", "PSSR"};
