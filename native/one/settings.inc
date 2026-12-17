@@ -63,8 +63,6 @@ static const struct {
     {ST_G_MODE, "gens1", "one generated frame for each real one (2x FG: 60FPS+ / 60FPS)"},
     {ST_G_MODE, "fps30", "hold 30 fps base step at 120 Hz (60FPS mode: 30->60)"},
     {ST_G_MODE, "f4-fg", "enable frame generation pool beside FSR4 (next launch)"},
-    {ST_G_MODE, "f4-x3", "old 3x layout: no mode runs 3x now, leave it off (more memory, still 2x)"},
-    {ST_G_MODE, "f4-x4", "old 4x layout: no mode runs 4x now, leave it off (more memory, still 2x)"},
     {ST_G_MODE, "late", "LATE frame timing (one frame of buffer to smooth dips, default)"},
     {ST_G_MODE, "noadapt", "disable adaptive fallback in 60FPS+ mode (default: VRR smooths dips)"},
     {ST_G_MODE, "menufps-60", "Menus frame rate: cap menus at 60 fps"},
@@ -156,8 +154,6 @@ static const struct {
     {ST_G_OVERLAY, "fan-60", "F5f: Fan 60 C"},
     {ST_G_OVERLAY, "fan-55", "F5f: Fan 55 C"},
     {ST_G_OVERLAY, "fan-50", "F5f: Fan 50 C (the loudest; several fan switches: the lowest wins)"},
-    {ST_G_OVERLAY, "f5-pin3", "F5g: Multiplier X3 - UNLOCK FG 120HZ on the x3 / x4 layout holds x3 (40 real fps + 2 generated)"},
-    {ST_G_OVERLAY, "f5-pin4", "F5g: Multiplier X4 - ... holds x4 (30 real + 3 generated; x3 without the x4 layout). Wins over f5-pin3"},
     {ST_G_OVERLAY, "nodbgwait", "frame generation loads at once even while a debugger payload (port 744) runs"},
     /* diagnostics and A/B switches: loop_label_inline.inc, mvfg.inc, fsr3.inc, lsfg_hdr.inc, mvcalib.inc, dcbprobe.inc,
      * padhook.inc, m3b3c.c, one/cave.inc */

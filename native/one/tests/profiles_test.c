@@ -163,6 +163,12 @@ int main(void) {
         CHECK(mm_mode(on) == modes[m], "mm_mode round-trip");
     }
 
+    fresh("a leftover f4-x3 / f4-x4 switch (removed layouts) does not change the mode");
+    fg_profiles(BASE_1270);
+    mk("ps5-fg-f4-x3");
+    mk("ps5-fg-f4-x4");
+    CHECK(current_mm_mode() == MODE_60PLUS, "mode still 60FPS+ with the old switches left on");
+
     fresh("requested profile clears stale menu settings while keeping presets");
     mk("ps5-fg-profile-perf-60plus");
     mk("ps5-fg-rcas-med");

@@ -17,8 +17,6 @@ enum
     MM_GENS0 = 0,
     MM_GENS1,
     MM_FPS30, /* Keep the game's 30 fps step at 120 Hz */
-    MM_F4_X3, /* Legacy switch cleaned up by menu/profiles */
-    MM_F4_X4,
     MM_FPS_40,
     MM_FPS_UNLOCK,
     MM_FPS_FULL,
@@ -26,7 +24,7 @@ enum
     MM_N
 };
 
-static const char *const MM_SW[MM_N] = {"gens0",     "gens1",           "fps30",          "f4-x3",          "f4-x4",
+static const char *const MM_SW[MM_N] = {"gens0",     "gens1",           "fps30",
                                         "patch-fps-40", "patch-fps-unlock", "patch-fps-full", "patch-120hz"};
 
 static inline bool mm_wants_unlocked(int mode)
@@ -68,9 +66,9 @@ static inline bool mm_on(int mode, int sw)
 static inline int mm_mode(const bool on[MM_N])
 {
     const bool g0 = on[MM_GENS0], g1 = on[MM_GENS1], fps30 = on[MM_FPS30];
-    const bool x3 = on[MM_F4_X3], x4 = on[MM_F4_X4], fps40 = on[MM_FPS_40];
+    const bool fps40 = on[MM_FPS_40];
     const bool fps_unlock = on[MM_FPS_UNLOCK], fps_full = on[MM_FPS_FULL];
-    if (x3 || x4 || fps_full)
+    if (fps_full)
         return MODE_OTHER;
     if (g0 && !g1 && !fps_unlock && !fps40)
         return MODE_OFF;

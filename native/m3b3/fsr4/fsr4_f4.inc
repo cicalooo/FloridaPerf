@@ -2332,17 +2332,6 @@ static uint64_t f4fg_size(VkDevice device, VmaAllocator allocator, const f5_layo
  * each; 8 MiB short is taken from FSR4's 16 MiB margin (rung 2: its largest chain still has 8 left). True: *take is
  * FSR4's reservation. False (short, refused, or /data/ps5-fg-f4q-ring3): F4n's layout (168 + 296, the store given for 4K) */
 #define F4Q_RING3_FLAG "/data/ps5-fg-f4q-ring3"
-/* F5 (THIET-KE-F5-X3-FSR3.md S2): the menu's Frame gen row at ON X3 - the x3 layout, if the kernel has it: FSR4 with its
- * 1440p pairs only (n1440) + the diet store with two outputs and both pyramids, 80 MiB left for the game. Then Mode
- * 40 -> 120 carries two generated frames a real one (FSR3) and Output stays 1440P. Short: the layout this launch would
- * have had without the switch (the F4q line below says which). The rule itself is f5_pick.h's f5_tier (host-tested) */
-#define F5_X3_FLAG "/data/ps5-fg-f4-x3"
-/* F5d (THIET-KE-F5D-X4.md S2): the menu's Frame gen row at ON X4 - the x4 layout, if the kernel has it: FSR4 with its
- * 1440p pairs only + the diet store with three outputs (f5_fg_layout's pyramids), 80 MiB left for the game; Output
- * stays 1440P (Output 4K is x2 only). Short: the x3 layout, then the layout this launch would have had without either
- * switch. The x4 layout is the x3 layout and more: g_f5_x3 is set with it, so everything x3 does (the 1440p pairs
- * only, Output held, Mode 40->120 with two) holds there too; g_f5_x4 adds the third output */
-#define F5_X4_FLAG "/data/ps5-fg-f4-x4"
 static_assert(F5_HEADROOM == F4FG_HEADROOM, "f5_pick.h keeps the game's headroom of f4fg_build");
 static bool f4q_diet_decide(VkDevice device, VmaAllocator allocator, uint64_t all, uint64_t n1440, uint64_t *take)
 {
@@ -2351,68 +2340,10 @@ static bool f4q_diet_decide(VkDevice device, VmaAllocator allocator, uint64_t al
     uint64_t big = 0, sum = 0;
     f4fg_free(&big, &sum);
     const bool off = sw_on(F4Q_RING3_FLAG);
-    const bool x4_asked = !off && sw_on(F5_X4_FLAG);
-    const bool x3_asked = !off && sw_on(F5_X3_FLAG);
-    const bool x3_try = x3_asked || x4_asked; /* ON X4 short falls to x3 */
-    uint64_t store3 = 0, motion3 = 0, store4 = 0, motion4 = 0;
-    const uint64_t pool3 = x3_try ? f4fg_size(device, allocator, f5_fg_layout(true, true, false), &store3, &motion3) : 0;
-    const f5_layout lay4 = f5_fg_layout(true, true, true);
-    const uint64_t pool4 = x4_asked ? f4fg_size(device, allocator, lay4, &store4, &motion4) : 0;
-    /* the tier: x4 if asked and it fits, then x3 if asked (or x4 was) and it fits, else F4q's rule as it always was
-     * (off: no diet pool to try); Base PS5 1440p-only reserves n1440 */
+    /* F4q's rule (off: no diet pool to try); Base PS5 1440p-only reserves n1440. The x3 / x4 layouts (f5_pick.h) are never
+     * asked for: every mode runs one generated frame (f5_gens_for_mode), so their extra outputs would only cost memory */
     (void)all;
-    const int tier = f5_tier_base_ps5(sum, big, n1440, off ? 0 : pool, pool3, pool4, x3_asked, x4_asked, take);
-    g_f5_x4 = tier == F5_TIER_X4;
-    g_f5_x3 = tier == F5_TIER_X3 || g_f5_x4;
-    g_f5_x4_asked = x4_asked; /* F5d S7: the menu's ON X4 help (asked and short) */
-    if (x4_asked)
-    {
-        const int64_t kept4 = (int64_t)sum - (int64_t)n1440 - (int64_t)pool4;
-        /* how much was missing: the game's 80 MiB, or the largest block */
-        const int64_t short_sum = (int64_t)F4FG_HEADROOM - kept4;
-        const int64_t short_big = (int64_t)(n1440 > pool4 ? n1440 : pool4) - (int64_t)big;
-        const int64_t short4 = short_sum > short_big ? short_sum : short_big;
-        char why[200];
-        if (g_f5_x4)
-            snprintf(why, sizeof(why), "X4: up to three generated frames a real one (FSR3), Output held at 1440P");
-        else if (!pool4)
-            snprintf(why, sizeof(why), "SHORT: the driver refused a throw-away image while sizing the x4 store - x3 next");
-        else if (!n1440)
-            snprintf(why, sizeof(why), "SHORT: this build's table has no 1440p-output pair - x3 next");
-        else
-            snprintf(why, sizeof(why), "SHORT by %.1f MiB (%s) - x3 next", short4 > 0 ? (double)short4 / 1048576.0 : 0.0,
-                     short_sum >= short_big ? "the game's 80" : "the largest block");
-        F4L("F5: x4 asked (" F5_X4_FLAG "): FSR4 with its 1440p pairs only %.1f + pool %.1f (store %.1f - previous frame "
-            "1 x %ux%u + outputs %u x %ux%u; MOTION %.1f, %u pyramids%s) of the kernel's %.1f (largest block %.1f): the "
-            "game would keep %.1f (%.0f wanted) - %s\n",
-            (double)n1440 / 1048576.0, (double)pool4 / 1048576.0, (double)store4 / 1048576.0, LSFG_W, LSFG_H, lay4.outs,
-            LSFG_W, LSFG_H, (double)motion4 / 1048576.0, lay4.pyramids, lay4.share_l0 ? ", level 0 shared" : "",
-            (double)sum / 1048576.0, (double)big / 1048576.0, kept4 > 0 ? (double)kept4 / 1048576.0 : 0.0,
-            (double)F4FG_HEADROOM / 1048576.0, why);
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "fsr4 F5: x4 asked - %s\n",
-             g_f5_x4 ? "X4 layout (FSR4 1440p pairs + the x4 store)" : "SHORT: x3 tried next");
-        if (g_f5_x4)
-            return true; /* the diet store's paths, with the second and third outputs and pyramids (level 0 shared) */
-    }
-    if (x3_try)
-    {
-        const int64_t kept3 = (int64_t)sum - (int64_t)n1440 - (int64_t)pool3;
-        F4L("F5: %s: FSR4 with its 1440p pairs only %.1f + pool %.1f (store %.1f - previous frame "
-            "1 x %ux%u + outputs 2 x %ux%u; MOTION %.1f, two pyramids) of the kernel's %.1f (largest block %.1f): the game "
-            "would keep %.1f (%.0f wanted) - %s\n",
-            x3_asked ? "x3 asked (" F5_X3_FLAG ")" : "x3 tried (x4 asked and short)", (double)n1440 / 1048576.0,
-            (double)pool3 / 1048576.0, (double)store3 / 1048576.0, LSFG_W, LSFG_H, LSFG_W,
-            LSFG_H, (double)motion3 / 1048576.0, (double)sum / 1048576.0, (double)big / 1048576.0,
-            kept3 > 0 ? (double)kept3 / 1048576.0 : 0.0, (double)F4FG_HEADROOM / 1048576.0,
-            g_f5_x3  ? "X3: two generated frames a real one in Mode 40->120 (FSR3), Output held at 1440P"
-            : !pool3 ? "SHORT: the driver refused a throw-away image while sizing the x3 store - the layout below"
-            : !n1440 ? "SHORT: this build's table has no 1440p-output pair - the layout below"
-                     : "SHORT: the layout below (x2), as without the switch");
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "fsr4 F5: x3 %s - %s\n", x3_asked ? "asked" : "tried",
-             g_f5_x3 ? "X3 layout (FSR4 1440p pairs + the x3 store)" : "SHORT: this launch's x2 layout");
-        if (g_f5_x3)
-            return true; /* the diet store's paths, with the second output and pyramid */
-    }
+    const int tier = f5_tier_base_ps5(sum, big, n1440, off ? 0 : pool, 0, 0, false, false, take);
     const char *v = "SHORT: Frame gen gives its store (F4n)";
     const bool ok = tier == F5_TIER_BOTH || tier == F5_TIER_BOTH_M8;
     if (off)

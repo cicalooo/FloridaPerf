@@ -10,8 +10,7 @@
  *                    frames a real one (Mode 40->120, FSR3), Output held at 1440P
  *   F5_TIER_X4       F5d (THIET-KE-F5D-X4.md): the same with a third output (and a third pyramid, option B): up to three
  *                    generated frames a real one, Output held at 1440P - Output 4K is x2 only (the owner's rule, 12-11)
- * X3 is tried only when asked (/data/ps5-fg-f4-x3); short of memory it falls to what the launch would have had. X4 is
- * tried only when asked (/data/ps5-fg-f4-x4); short, it falls to X3, then to what the launch would have had. */
+ * X3 / X4 are tried only when asked, and f4q_diet_decide never asks now: every mode runs one generated frame. */
 #pragma once
 #include <stdint.h>
 
