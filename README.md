@@ -6,21 +6,17 @@ FloridaPerf targets **Base PS5** displays running at **120 Hz / 1440p HDR**. It 
 
 ---
 
-## Features
+## Quick Start & Installation
 
-- **Resident Always-Listening Autoboot (`floridaperf.elf`)**: Single ELF with no launch wait timeout. Hooks GTA VI automatically on launch and re-arms across game closes and relaunches (`floridaperf-oneshot.elf` is also provided for single-session manual loading).
-- **FSR 3.1 Frame Generation + MOTION 2x**:
-  - Defaults to **FSR3 2x** (`60FPS+` unlocked base + 2x FG or `60FPS` locked 30→60), with bonus **3x** (`f4-x3`) and **4x** (`f4-x4`) layouts and **MOTION 2x** fallback. No `Lossless.dll` / LSFG code paths.
-  - Full **10-bit PQ HDR** pipeline across frame interpolation, bloom/light flicker clamping, and sharpening (`RCAS`), plus disocclusion/taillight trail rejection.
-- **FSR 4.1.2 LITE Upscaling (1080p → 1440p)**:
-  - Uses Base PS5 1440p-only memory tiering (`f5_tier_base_ps5`), skipping redundant game TAA under FSR4 (`fsr4-skip-taa`) and stabilizing `L3 + R3` Focus and vehicle-scan effects.
-- **Direct-Flip Share & Home Button Handoff**: Automatically restores native direct-flip when system UI is active (`Share` capture, `Home` switcher) or when switched to `OFF`, preventing stale generated-frame captures.
-- **120 Hz Paused & Map Menus**: Uncapped 120 Hz menu pacing (`menufps-120`) with reduced transition stutter when entering or leaving the map screen.
-- **In-Game Menu & FloridaPerf Stats Overlay**:
-  - Minimalistic right-aligned menu opened via **`L1 + R1 + Touchpad`**.
-  - Compact **FloridaPerf Stats** card aligned under GTA VI's top-left status bars showing base/output FPS, 1% low, live frametime graph, CPU/GPU/SoC temperatures, fan speed, and power draw.
-- **GTA VI-Centric Patches & Thermal Control**:
-  - **70°C fan target** (`fan-70`), skip intro logos (`patch-skipintro`), motion blur off (`patch-noblur`), Story weather fix (`patch-weather-story`), close-game fix (`patch-closefix`), and simplified graphics lowering (`PERFORMANCE` vs `PS5 MODE`). Zero custom XML patch loader.
+1. **PS5 Display Requirements**: Set the PS5 video output to **120 Hz**, **1440p**, and **HDR ON**.
+2. **Download Release Files** from [Releases](../../releases):
+   - **`floridaperf.elf`** *(recommended)* — resident always-listening payload for autoboot (`autoload`).
+   - **`floridaperf-oneshot.elf`** — manual single-launch payload if you do not use autoboot.
+   - **`settings.txt`** *(optional)* — pre-configured default matching [`config/settings.txt`](config/settings.txt).
+3. **Install**:
+   - Place `floridaperf.elf` in your PS5 payload autoloader (or send `floridaperf-oneshot.elf` manually before launching GTA VI).
+   - *(Optional)* Upload `config/settings.txt` via FTP to `/data/ps5-fg/settings.txt`. If skipped on a clean console, FloridaPerf automatically initializes the exact same `60FPS+ PERF` defaults on first launch.
+4. **Play**: Start GTA VI and press **`L1 + R1 + Touchpad`** anytime to adjust settings or toggle the Stats overlay.
 
 ---
 
@@ -44,7 +40,27 @@ FloridaPerf targets **Base PS5** displays running at **120 Hz / 1440p HDR**. It 
 
 ---
 
-## Controls
+<details>
+<summary><strong>Features & Technical Highlights</strong></summary>
+
+- **Resident Always-Listening Autoboot (`floridaperf.elf`)**: Single ELF with no launch wait timeout. Hooks GTA VI automatically on launch and re-arms across game closes and relaunches (`floridaperf-oneshot.elf` is also provided for single-session manual loading).
+- **FSR 3.1 Frame Generation + MOTION 2x**:
+  - Defaults to **FSR3 2x** (`60FPS+` unlocked base + 2x FG or `60FPS` locked 30→60), with bonus **3x** (`f4-x3`) and **4x** (`f4-x4`) layouts and **MOTION 2x** fallback. No `Lossless.dll` / LSFG code paths.
+  - Full **10-bit PQ HDR** pipeline across frame interpolation, bloom/light flicker clamping, and sharpening (`RCAS`), plus disocclusion/taillight trail rejection.
+- **FSR 4.1.2 LITE Upscaling (1080p → 1440p)**:
+  - Uses Base PS5 1440p-only memory tiering (`f5_tier_base_ps5`), skipping redundant game TAA under FSR4 (`fsr4-skip-taa`) and stabilizing `L3 + R3` Focus and vehicle-scan effects.
+- **Direct-Flip Share & Home Button Handoff**: Automatically restores native direct-flip when system UI is active (`Share` capture, `Home` switcher) or when switched to `OFF`, preventing stale generated-frame captures.
+- **120 Hz Paused & Map Menus**: Uncapped 120 Hz menu pacing (`menufps-120`) with reduced transition stutter when entering or leaving the map screen.
+- **In-Game Menu & FloridaPerf Stats Overlay**:
+  - Minimalistic right-aligned menu opened via **`L1 + R1 + Touchpad`**.
+  - Compact **FloridaPerf Stats** card aligned under GTA VI's top-left status bars showing base/output FPS, 1% low, live frametime graph, CPU/GPU/SoC temperatures, fan speed, and power draw.
+- **GTA VI-Centric Patches & Thermal Control**:
+  - **70°C fan target** (`fan-70`), skip intro logos (`patch-skipintro`), motion blur off (`patch-noblur`), Story weather fix (`patch-weather-story`), close-game fix (`patch-closefix`), and simplified graphics lowering (`PERFORMANCE` vs `PS5 MODE`). Zero custom XML patch loader.
+
+</details>
+
+<details>
+<summary><strong>In-Game Menu Controls</strong></summary>
 
 | Input | Action |
 |---|---|
@@ -53,23 +69,10 @@ FloridaPerf targets **Base PS5** displays running at **120 Hz / 1440p HDR**. It 
 | **`Left / Right / Cross`** | Change value |
 | **`L1 / R1`** | Switch menu pages (`Frame Gen` · `Tuning` · `Patches` · `Upscaling`) |
 
----
+</details>
 
-## Installation & Quick Start
-
-1. **PS5 Display Requirements**: Set the PS5 video output to **120 Hz**, **1440p**, and **HDR ON**.
-2. **Download Release Files** from [Releases](../../releases):
-   - **`floridaperf.elf`** *(recommended)* — resident always-listening payload for autoboot (`autoload`).
-   - **`floridaperf-oneshot.elf`** — manual single-launch payload if you do not use autoboot.
-   - **`settings.txt`** *(optional)* — pre-configured default matching [`config/settings.txt`](config/settings.txt).
-3. **Install**:
-   - Place `floridaperf.elf` in your PS5 payload autoloader (or send `floridaperf-oneshot.elf` manually before launching GTA VI).
-   - *(Optional)* Upload `config/settings.txt` via FTP to `/data/ps5-fg/settings.txt`. If skipped on a clean console, FloridaPerf automatically initializes the exact same `60FPS+ PERF` defaults on first launch.
-4. **Play**: Start GTA VI and press **`L1 + R1 + Touchpad`** anytime to adjust settings or toggle the Stats overlay.
-
----
-
-## Configuration (`/data/ps5-fg/settings.txt`)
+<details>
+<summary><strong>Configuration (<code>/data/ps5-fg/settings.txt</code>)</strong></summary>
 
 FloridaPerf mirrors all active `/data/ps5-fg-*` switches into **`/data/ps5-fg/settings.txt`**. You can configure settings either from the in-game menu or by editing `settings.txt` over FTP:
 
@@ -79,9 +82,10 @@ FloridaPerf mirrors all active `/data/ps5-fg-*` switches into **`/data/ps5-fg/se
 
 On launch, FloridaPerf compares `/data/ps5-fg/settings.txt` against `settings.applied` and applies only lines you changed, preserving changes made in the in-game menu. See [`config/settings.txt`](config/settings.txt) for the full commented default file (24 active switches matching the `60FPS+ PERF` default).
 
----
+</details>
 
-## Logs & Troubleshooting
+<details>
+<summary><strong>Logs & Troubleshooting</strong></summary>
 
 - **Loader & Runtime Logs**: `/data/ps5-framegen-logs/`
   - `ps5-fg-auto.txt` — resident autoboot watcher log
@@ -90,9 +94,10 @@ On launch, FloridaPerf compares `/data/ps5-fg/settings.txt` against `settings.ap
 - **Live Status**: `/data/ps5-fg-status.txt` reports live `fg=`, `eng=`, `base=`, `out=`, `hz=`, `hdr=`, `ups=`, `rin=`, `rout=`, and `gpu=` metrics.
 - **Reset to Clean Defaults**: Delete `/data/ps5-fg-*` and `/data/ps5-fg/settings.*` over FTP, then relaunch `floridaperf.elf` and GTA VI.
 
----
+</details>
 
-## Building from Source
+<details>
+<summary><strong>Building from Source & Host Checks</strong></summary>
 
 See [BUILD.md](BUILD.md) for PS5 payload SDK prerequisites, optional FSR4 weights (`RUN14`), and build instructions (`bash toolchain/build-floridaperf.sh`).
 
@@ -105,6 +110,8 @@ bash native/one/tests/run_settings_test.sh
 bash native/m3b3/tests/run_menu_test.sh
 bash native/m3b3/fsr4/tests/run_f5_test.sh
 ```
+
+</details>
 
 ---
 
