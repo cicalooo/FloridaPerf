@@ -181,20 +181,15 @@ static inline uint32_t f5_gens_max(bool fg_on, bool x3_ready, bool x4_ready, boo
     return 1u;
 }
 
-/* FloridaPerf mode-driven cap: 40->80 and 30->60 always allow 1 (2x); bonus 40->120 allows 2 (3x, graceful fallback
- * to 1 if x3 pool/FSR3 unavailable); bonus 30->120 allows 3 (4x, graceful fallback 4x -> 3x -> 2x). */
+/* FloridaPerf mode-driven cap: 60FPS+ and 60FPS allow 1 (2x FG) when frame gen is active. */
 static inline uint32_t f5_gens_for_mode(bool fg_on, bool x3_ready, bool x4_ready, bool fsr3_live, int mode, bool x3cap)
 {
+    (void)x3_ready;
+    (void)x4_ready;
+    (void)fsr3_live;
+    (void)x3cap;
     if (!fg_on || mode == MODE_OFF)
         return 0u;
-    if (mode == MODE_40_120)
-        return (x3_ready && fsr3_live) ? 2u : 1u;
-    if (mode == MODE_30_120)
-    {
-        if (x4_ready && fsr3_live && !x3cap)
-            return 3u;
-        return (x3_ready && fsr3_live) ? 2u : 1u;
-    }
     return 1u;
 }
 

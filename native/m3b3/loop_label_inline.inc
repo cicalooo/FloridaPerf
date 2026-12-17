@@ -904,7 +904,7 @@ static void live_step(void)
     if (sw_on("/data/ps5-fg-nolivestep"))
         return;
     const int m = g_ival[IT_MODE];
-    const bool want = mm_wants_40fps(m);
+    const bool want = mm_wants_unlocked(m);
     const bool stock = mm_wants_30fps(m);
     const uint32_t cur = *GT_STEP;
     if (want && cur == GT_STEP_STOCK)
@@ -1417,8 +1417,8 @@ static void poll_live_switches(void)
             want = cap;
     }
 #else
-    if (want > 2u)
-        want = mode == MODE_30_120 ? 1u : 2u;
+    if (want > 1u)
+        want = 1u;
 #endif
     /* the frame-rate lock at once, menu rate, adaptive fallback, and the game's frame rate read again */
     live_step();
@@ -1535,10 +1535,10 @@ static void poll_live_switches(void)
      * counts only when this module wrote it live (#167) or the launch had our 40 / 60 / UNLOCKED mode. */
     if (g_launch_mode < 0)
         g_launch_mode = g_ival[IT_MODE];
-    const bool launch_patched = mm_wants_40fps(g_launch_mode);
+    const bool launch_patched = mm_wants_unlocked(g_launch_mode);
     const bool step_known = g_game_step == GT_STEP_STOCK ||
                             (g_game_step == GT_STEP_PATCHED && (g_step_ours || launch_patched));
-    const bool hold_mode = out120 && step_known && (mode == MODE_30_60 || (mode == MODE_30_120 && want == 1u));
+    const bool hold_mode = out120 && step_known && (mode == MODE_60);
     /* F5h: the same hold for x4's fallback (the dynamic count, below); g_hold2 is set after it */
     bool hold = hold_mode;
     bool hold_f5h = false;
@@ -2741,6 +2741,13 @@ static void present_frame_job(const frame_job &j)
              * nobody will take it now, so it is missed at once. Waiting the 1.5 periods below for it made the present
              * thread late, the worker waited for the present thread, the next block was late too - one late block
              * turned into a second of dropped frames and a pause (the trace on 11.60). */
+            if (sys_ui_active())
+            {
+                int ready = SLOT_READY;
+                __atomic_compare_exchange_n(&s.state, &ready, SLOT_MISSED, false, __ATOMIC_ACQ_REL,
+                                            __ATOMIC_ACQUIRE);
+                break;
+            }
             if ((int64_t)(__atomic_load_n(&g_flip_seq, __ATOMIC_ACQUIRE) - j.seq) > 0)
             {
                 int ready = SLOT_READY;
@@ -2794,6 +2801,12 @@ static void present_frame_job(const frame_job &j)
     }
     /* this frame's chain is over (it ran, or it was missed): the worker may copy into the ring image it read */
     __atomic_store_n(&g_present_started, j.seq, __ATOMIC_RELEASE);
+    if (sys_ui_active() && !chain_ran)
+    {
+        present_copied_publish(j.seq);
+        __atomic_store_n(&g_present_done, j.seq, __ATOMIC_RELEASE);
+        return;
+    }
     const void *real = j.frame;
     bool real_gpu = false;
 #if G6_FSR4_F4
@@ -2929,6 +2942,12 @@ static void direct_frame(const label_slot &f, uint64_t seq)
     const void *src = (const void *)(uintptr_t)game_buf(f.buf);
     g_direct_frames++;
     __atomic_store_n(&g_present_started, seq, __ATOMIC_RELEASE);
+    if (sys_ui_active())
+    {
+        present_copied_publish(seq);
+        __atomic_store_n(&g_present_done, seq, __ATOMIC_RELEASE);
+        return;
+    }
 #if G6_FSR4_F4
     f4k_grab(src, true, seq); /* F4k: the shot, when one is asked for (the GPU wrote it: the label above) */
     g_f4v_rsrc = 2;           /* F4v: the game's buffer */
@@ -3045,9 +3064,12 @@ static int wf_begin(const label_slot &f, uint64_t seq, bool first, bool early, w
     const int32_t h = (int32_t)f.handle;
     if (!g_stopped)
     {
-        /* every vblank on the handle while we run (the hook holds the game at its base rate) */
+        /* Native hardware flip rate when MODE_OFF is in direct GPU flip passthrough (menu/overlay off);
+         * otherwise keep vblank rate 0 (or 1 during 30->60 hold) while we control flips. */
         g_handle = (int64_t)h;
-        const int32_t want_rate = g_hold2 ? 1 : 0;
+        const int32_t want_rate = (f.gpu_flip && g_gens == 0 && !g_menu_fast) ? g_game_flip_rate
+                                  : g_hold2                                 ? 1
+                                                                            : 0;
         if (want_rate != g_rate_cur)
         {
             g_rate_rc = sceVideoOutSetFlipRate(h, want_rate); /* 2 vblanks a flip while 30 -> 60 is held */
@@ -3499,7 +3521,8 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
             }
             prev_entry = now;
         }
-        if (g_last_flip_tsc != 0)
+        const bool native_pass = off_direct_ok() && g_off_prev_gpu && (g_gens == 0 || sys_ui_active()) && !g_menu_fast;
+        if (!native_pass && g_last_flip_tsc != 0)
         {
             const uint64_t due = g_last_flip_tsc + g_period_ticks;
             if (now < due)
@@ -3525,12 +3548,16 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
                  * grid: 39.2 fps with 5 ms to spare). More than half a period late: start a new grid. */
                 g_last_flip_tsc = (now - due) < g_period_ticks / 2 ? due : now;
         }
-        else
+        else if (!native_pass)
             g_last_flip_tsc = now;
+        else
+            g_last_flip_tsc = 0;
 
         /* back-pressure from the display: while VideoOut still holds more than one frame's flips.
          * At 60 Hz 2x (g_gens == 1), if pending stays >= 2 for 2+ consecutive flips (e.g. after menu close),
-         * drain back to <= 1 so take_buffer() stops hitting guard_waits (+16.7 ms latency) on every frame. */
+         * drain back to <= 1 so take_buffer() stops hitting guard_waits (+16.7 ms latency) on every frame.
+         * Bypass during native passthrough so VideoOut holds native hardware VSync cadence. */
+        if (!native_pass)
         {
             static int s_over_run = 0;
             int64_t limit = __atomic_load_n(&g_menu_fast, __ATOMIC_ACQUIRE) ? 2 : (int64_t)g_gens + 1;
@@ -3626,7 +3653,15 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
                 g_off_waits_present++;
                 if (sys_ui_active())
                 {
-                    /* Wait up to 20 ms for in-flight worker/present work so the very first Create/Share frame flips directly via AGC. */
+                    /* Unblock prev's queued chain (avoid deadlocking present_frame_job on g_flip_seq > prev)
+                     * and wait briefly so the very first Create/Home frame flips directly via AGC. */
+                    chain_slot &ps = g_slots[prev % 3];
+                    if (ps.seq == prev)
+                    {
+                        int ready = SLOT_READY;
+                        __atomic_compare_exchange_n(&ps.state, &ready, SLOT_MISSED, false, __ATOMIC_ACQ_REL,
+                                                    __ATOMIC_ACQUIRE);
+                    }
                     const uint64_t w0 = tsc();
                     while (((int64_t)(__atomic_load_n(&g_worker_done, __ATOMIC_ACQUIRE) - prev) < 0 ||
                             (int64_t)(__atomic_load_n(&g_present_done, __ATOMIC_ACQUIRE) - prev) < 0) &&

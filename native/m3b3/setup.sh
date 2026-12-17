@@ -156,6 +156,7 @@ if [ "${G6_FSR4_F4:-0}" = 1 ]; then
   cp "$M3/fsr4/rstat_pm4.h" /tmp/rstat_pm4.h
   cp "$M3/fsr4/rstat_gpu.h" /tmp/rstat_gpu.h
   cp "$M3/fsr4/fsr4_f4_data.h" /tmp/fsr4_f4_data.h
+  cp "$M3/fsr4/f4_aux_spv.h" /tmp/f4_aux_spv.h
 fi
 cp "$M3/fsr4/fsr4_wavefix.inc" /tmp/fsr4_wavefix.inc
 cp "$M3/pacing_math.h" /tmp/pacing_math.h

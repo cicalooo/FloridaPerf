@@ -115,11 +115,9 @@ static void test_structure(void)
                 CHECK(md_glyph(MF_PILL, md_utf8(p)) != nullptr, "MD_IT[%d].vals[%d] missing MF_PILL glyph", id, vi);
         }
     }
-    CHECK(MD_IT[IT_MODE].nvals == 5 && strcmp(MD_IT[IT_MODE].vals[0], "40→80") == 0 &&
-              strcmp(MD_IT[IT_MODE].vals[1], "30→60") == 0 &&
-              strcmp(MD_IT[IT_MODE].vals[2], "40→120 3X") == 0 &&
-              strcmp(MD_IT[IT_MODE].vals[3], "30→120 4X") == 0 &&
-              strcmp(MD_IT[IT_MODE].vals[4], "OFF") == 0,
+    CHECK(MD_IT[IT_MODE].nvals == 3 && strcmp(MD_IT[IT_MODE].vals[0], "60FPS+") == 0 &&
+              strcmp(MD_IT[IT_MODE].vals[1], "60FPS") == 0 &&
+              strcmp(MD_IT[IT_MODE].vals[2], "OFF") == 0,
           "FloridaPerf Mode row values");
     CHECK(MD_IT[IT_GEN].nvals == 2 && strcmp(MD_IT[IT_GEN].vals[0], "FSR3") == 0 &&
               strcmp(MD_IT[IT_GEN].vals[1], "MOTION") == 0,
@@ -140,7 +138,7 @@ static const md_item *row_item(int id)
 }
 static void test_floridaperf_modes(void)
 {
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < 4; i++)
     {
         char where[32];
         snprintf(where, sizeof(where), "Mode help %d", i);
@@ -157,23 +155,22 @@ static void test_floridaperf_modes(void)
     md_state s = {};
     s.render_top = 0;
     s.hdr = true;
-    s.npresets = 5;
-    s.preset_names[0] = "40→80 PERF";
-    s.preset_names[1] = "30→60 SMOOTH";
-    s.preset_names[2] = "30→60 QUALITY";
-    s.preset_names[3] = "40→120 3X";
-    s.preset_names[4] = "30→120 4X";
-    s.preset_names[5] = "CUSTOM";
+    s.npresets = 3;
+    s.preset_names[0] = "60FPS+ PERF";
+    s.preset_names[1] = "60FPS SMOOTH";
+    s.preset_names[2] = "60FPS PS5";
+    s.preset_names[3] = "CUSTOM";
     s.f4fg_now = true;
-    s.f5_x3 = true;
-    s.f5_x4 = true;
-    s.v[IT_MODE] = MODE_40_80;
+    s.v[IT_MODE] = MODE_60PLUS;
     s.v[IT_GEN] = GEN_FSR3;
     s.v[IT_HUD] = HUD_ALWAYS;
     s.v[IT_GFXMODE] = GFX_PERF;
     md_build_pages(s);
     const md_item *m = row_item(IT_MODE);
-    CHECK(m && strcmp(m->vals[MODE_40_80], "40→80") == 0 && m->help == MD_MODE_HELP[MODE_40_80], "default mode 40->80");
+    CHECK(m && m->nvals == 3 && strcmp(m->vals[MODE_60PLUS], "60FPS+") == 0 &&
+              strcmp(m->vals[MODE_60], "60FPS") == 0 && strcmp(m->vals[MODE_OFF], "OFF") == 0 &&
+              m->help == MD_MODE_HELP[MODE_60PLUS],
+          "modes: 60FPS+ / 60FPS / OFF");
     CHECK(md_row_of(0, IT_PRESET) == 0 && md_row_of(0, IT_MODE) == 1 && md_row_of(0, IT_GEN) == 2, "main page order");
     for (int p = 0; p < MD_PAGES; p++)
         for (int sel = 0; sel < g_md_rcount[p]; sel++)

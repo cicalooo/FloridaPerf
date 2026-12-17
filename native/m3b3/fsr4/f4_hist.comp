@@ -1,0 +1,37 @@
+#version 460
+#extension GL_EXT_samplerless_texture_functions : require
+// Rescale FSR4 mu-law history image when scene exposure changes between frames so history matches the current
+// frame's scale without flickering (from windystrife/ps5-vicefx issue #6 fix). Early-outs on steady exposure.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, rgba16f) uniform image2D rw_history;
+layout(set = 0, binding = 1) uniform texture2D r_exposure;
+
+const uvec2 GRID = uvec2(64u, 36u);
+const float MU = 8.51788;
+const float IMU = 0.117399998;
+
+bool finite_pos(float v) { return v > 0.0 && !isinf(v) && !isnan(v); }
+
+void main()
+{
+    const float e_new = texelFetch(r_exposure, ivec2(0, 0), 0).r;
+    const float e_old = texelFetch(r_exposure, ivec2(6, 0), 0).r;
+    if (!finite_pos(e_new) || !finite_pos(e_old) || e_new == e_old)
+        return;
+    const float r = e_new / e_old;
+    if (!finite_pos(r) || r == 1.0)
+        return;
+    const ivec2 sz = imageSize(rw_history);
+    const ivec2 step = ivec2(GRID * 8u);
+    for (int y = int(gl_GlobalInvocationID.y); y < sz.y; y += step.y)
+        for (int x = int(gl_GlobalInvocationID.x); x < sz.x; x += step.x)
+        {
+            const ivec2 p = ivec2(x, y);
+            const vec4 h = imageLoad(rw_history, p);
+            const vec3 lin = exp2(max(h.rgb, vec3(0.0)) * (MU * 1.4426950409)) - 1.0;
+            const vec3 m = max(log(vec3(1.0) + lin * r) * IMU, vec3(0.0));
+            if (any(isnan(m)) || any(isinf(m)))
+                continue;
+            imageStore(rw_history, p, vec4(m, h.a));
+        }
+}

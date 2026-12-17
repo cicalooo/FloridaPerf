@@ -89,7 +89,7 @@ enum
     GFX_PS5 = 0,
     GFX_PERF = 1
 };
-/* MODE_* comes from menu_modes.h: MODE_40_80 (default), MODE_30_60, MODE_40_120 (bonus 3x), MODE_30_120 (bonus 4x), MODE_OFF, MODE_OTHER */
+/* MODE_* comes from menu_modes.h: MODE_60PLUS (default), MODE_60, MODE_OFF, MODE_OTHER */
 enum
 {
     GEN_FSR3,
@@ -200,7 +200,7 @@ struct md_item
 static const char *const MD_GEN_NAMES[2] = {"FSR3", "MOTION"};
 static const md_item MD_IT[IT_COUNT] = {
     {"★", "Preset", 0, {}, ""},
-    {"⚡", "Mode", 5, {"40→80", "30→60", "40→120 3X", "30→120 4X", "OFF", "OTHER"}, ""},
+    {"⚡", "Mode", 3, {"60FPS+", "60FPS", "OFF", "OTHER"}, ""},
     {"✦", "Generator", 2, {"FSR3", "MOTION"}, ""},
     {"◈", "Sharpness", 4, {"OFF", "LOW", "MED", "HIGH"},
      "FidelityFX RCAS sharpening on real & generated frames.\nSkips HUD elements. Applies at once in 120 Hz HDR."},
@@ -214,7 +214,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"✂", "Scene changes", 2, {"REAL", "BLEND", "MIXED"},
      "Menus, pauses and camera cuts: REAL shows the real\nframe, BLEND generates frames across them anyway."},
     {"⚡", "Adaptive fallback", 2, {"OFF", "ON"},
-     "40→80 only: drops to even 30→60 in heavy areas, then\nreturns when free. OFF by default (VRR smooths dips)."},
+     "60FPS+ only: drops to even 60FPS in heavy areas, then\nreturns when free. OFF by default (VRR smooths dips)."},
     {"▦", "Menus frame rate", 3, {"OFF", "60", "120"},
      "Pause & map menus: stops frame generation and lets the\nmenu run cleanly at 60 or 120 Hz. Applies at once."},
     {"✚", "Save as preset", 0, {}, ""},
@@ -255,12 +255,10 @@ static const md_item MD_IT[IT_COUNT] = {
 static_assert(FAN_NVALS == 6, "the Fan row's values are k_fan_names");
 /* the Render resolution row's values, the highest first: the row starts at the one the game launched with */
 static const char *const MD_RENDER_VALS[3] = {"1440P", "1080P", "720P"};
-static const char *const MD_MODE_HELP[6] = {
-    "Default: 40 real + 1 generated (80 on 120 Hz VRR HDR).\nClean 1080p headroom on Base PS5. Applies at once.",
-    "30 real + 1 generated, each held 2 vblanks (60 at\n120 Hz HDR): steady pacing anywhere. Applies at once.",
-    "Bonus 3x (opt-in): 40 real + 2 generated via FSR3.\n120 Hz HDR on Base PS5. Applies at once.",
-    "Bonus 4x (opt-in): 30 real + 3 generated via FSR3.\nNeeds FSR4 + X4 layout (else 30→60). Applies at once.",
-    "No frame generation: the game’s own 30 fps.\n120 Hz output stays ready. Next launch for 30 cap.",
+static const char *const MD_MODE_HELP[4] = {
+    "Default: unlocked 2x frame gen (60fps+ on 120 Hz HDR).\nUses Base PS5 headroom smoothly. Applies at once.",
+    "Locked 30 real + 1 generated (60 fps on 120 Hz HDR):\neven 2-vblank pacing everywhere. Applies at once.",
+    "No frame generation: native 30 fps at 120 Hz HDR.\nNative hardware frame pacing when menu is closed.",
     "Your /data switches make a mix no mode stands for.\nLeft / right picks a mode."};
 #if G6_FSR4_F4
 static const char *const MD_RCAS_F4_HELP =

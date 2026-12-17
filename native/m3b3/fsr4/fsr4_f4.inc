@@ -92,9 +92,12 @@
 #define F4_HEAD 25u /* a timestamp (8) + the opening barrier (17) */
 #define F4_TAIL 8u  /* a timestamp */
 #define F4_KMAX 14 /* a chain's kernels at the most: the student has 13, the teacher 14 (pre, 12 passes, post) */
-#define F4_NPIPE (F4_KMAX + 2) /* + the exposure kernel (F4f) + the RCAS kernel (F4l) */
+#define F4_NPIPE (F4_KMAX + 3) /* + the exposure kernel (F4f) + the RCAS kernel (F4l) + history rescale (i6) */
 #define F4_PIPE_EXP F4_KMAX
 #define F4_PIPE_RCAS (F4_KMAX + 1) /* F4l: FSR4's own sharpening + F4u's colour grade: the last dispatch while either row is on */
+#define F4_PIPE_HIST (F4_KMAX + 2) /* i6: f4_hist.comp, rescales mu-law history to track exposure */
+#define F4_HIST_GX 64u
+#define F4_HIST_GY 36u
 #define F4_NOP1 0xffff1000u /* a one-word type-3 NOP */
 /* F4f: the game's own TAA is timed too - one more timestamp packet (the block's own, 8 words) goes into the game's
  * command buffer BEFORE its upscaler records (f4_apply_before), only while a chain is live and the insertion is proven
@@ -145,6 +148,7 @@ struct f4_variant
     f4_kern k[F4_KMAX];
 };
 #include "fsr4_f4_data.h"
+#include "f4_aux_spv.h"
 static_assert(F4_MAXK <= F4_KMAX, "fsr4_f4_data.h: a chain with more kernels than F4_KMAX");
 /* F4g: the student (FSR4) was trained for 1.333x-2.0x; a chain of it above 2.0x (720p into 4K, 3.0x) or at 1.0x (F4m,
  * native AA) runs, outside that range - the logs and the menu's pairs line say so. FSR4 FULL is FSR4's own model: 3.0x is its Ultra Performance,
@@ -221,6 +225,7 @@ static struct
     VmaAllocation scratch_a, wbuf_a[F4_NW], ubo_a[F4_RING];
     void *ubo_map[F4_RING];
     VkDescriptorSet set_mid[F4_KMAX], set_slot[F4_RING][4]; /* per block: pre, head, the exposure, RCAS (F4l) */
+    VkDescriptorSet set_hist;                                /* i6: f4_hist.comp */
     uint64_t bytes, drain_t0, drain_calls;
     uint32_t build_id, fence_val;
     uint64_t next_call;
@@ -230,6 +235,7 @@ static struct
     bool said_key, said_barriers, said_first, said_profile, said_inflight;
     bool said_native; /* F4m: the native AA key line (render = output), again after each game reset */
     bool rcas_ok, said_rcas; /* F4l: the RCAS pipeline (and this chain's sets for it) are there; its first block said */
+    bool hist_ok;            /* i6: the history exposure-rescale pipeline is there */
     /* F4b: the memory reserved at module start (one block, every chain's images and buffers are cut from it) */
     VmaPool pool;
     uint64_t pool_bytes, last_want;
@@ -1432,6 +1438,8 @@ static const f4_bind k_f4_exp_b[3] = {{0, F4K_TEX, F4R_COLOR}, {1, F4K_SIMG, 0},
  * output (rgb replaced, alpha kept), the block's UBO */
 static const f4_bind k_f4_rcas_b[4] = {
     {0, F4K_TEX, F4R_HIST}, {1, F4K_TEX, F4R_EXP}, {2, F4K_SIMG, F4R_OUT}, {3, F4K_UBO, F4R_UBO}};
+/* f4_hist.comp (i6): rescales rw_history to track f4_exp.comp's exposure ratio */
+static const f4_bind k_f4_hist_b[2] = {{0, F4K_SIMG, F4R_HIST}, {1, F4K_TEX, F4R_EXP}};
 static void f4_base_step(void)
 {
     bool ok = true;
@@ -1469,19 +1477,28 @@ static void f4_base_step(void)
         static const char *const dn[4] = {"view: motion", "view: depth", "view: colour", "view: TAA output"};
         for (int i = 0; i < 4 && ok; i++)
             ok = f4_image(8, 8, df[i], i == 3, i != 3, &g_f4.dimg[i], &g_f4.dimg_a[i], &g_f4.dview[i], dn[i]);
-        ok = ok && f4_image(4, 1, VK_FORMAT_R32_SFLOAT, true, true, &g_f4.ximg, &g_f4.ximg_a, &g_f4.xview,
+        ok = ok && f4_image(8, 1, VK_FORMAT_R32_SFLOAT, true, true, &g_f4.ximg, &g_f4.ximg_a, &g_f4.xview,
                             "exposure: state");
         F4L("  command pool, %u command buffers, descriptor pool, sampler, 4 raw views, exposure state: %s (%d)\n",
             F4_RING, ok ? "ok" : "FAILED", (int)r);
     }
     else if (g_f4.base_step == 1)
-        ok = f4_pipeline(F4_PIPE_EXP, "exp", f4_spv_exp, (uint32_t)(sizeof(f4_spv_exp) / 4u), k_f4_exp_b, 3);
-    else
+        ok = f4_pipeline(F4_PIPE_EXP, "exp", f4_spv_exp_i6, (uint32_t)(sizeof(f4_spv_exp_i6) / 4u), k_f4_exp_b, 3);
+    else if (g_f4.base_step == 2)
     {
-        /* F4l: RCAS. Without it FSR4 runs as F4k and the Sharpness row does nothing this session */
-        g_f4.rcas_ok = f4_pipeline(F4_PIPE_RCAS, "rcas", f4_spv_rcas, (uint32_t)(sizeof(f4_spv_rcas) / 4u), k_f4_rcas_b, 4);
+        /* F4l: RCAS with HDR highlight & low-light guards. */
+        g_f4.rcas_ok =
+            f4_pipeline(F4_PIPE_RCAS, "rcas", f4_spv_rcas_i6, (uint32_t)(sizeof(f4_spv_rcas_i6) / 4u), k_f4_rcas_b, 4);
         if (!g_f4.rcas_ok)
             F4L("F4l: the RCAS kernel did not compile - Sharpness and Color do nothing this session, FSR4 runs\n");
+    }
+    else
+    {
+        /* i6: history rescale pass for smooth HDR exposure tracking without mu-law flicker. */
+        g_f4.hist_ok =
+            f4_pipeline(F4_PIPE_HIST, "hist", f4_spv_hist_i6, (uint32_t)(sizeof(f4_spv_hist_i6) / 4u), k_f4_hist_b, 2);
+        if (!g_f4.hist_ok)
+            F4L("i6: the history-rescale kernel did not compile - FSR4 runs without history rescaling\n");
     }
     if (!ok)
     {
@@ -1490,7 +1507,7 @@ static void f4_base_step(void)
         F4L("F4: the shared part could not be made - FSR4 is off for this session (GAME TAA shows)\n");
         return;
     }
-    if (++g_f4.base_step == 3)
+    if (++g_f4.base_step == 4)
         g_f4.base = 1;
 }
 
@@ -1501,6 +1518,7 @@ static void f4_variant_destroy(void)
     {
         /* its sets go with the pool (destroy + create: the calls F1 / F2b used on the console) */
         vkDestroyDescriptorPool(g_f4.dev, g_f4.dpool, nullptr);
+        g_f4.set_hist = VK_NULL_HANDLE;
         if (f4_dpool_make() != VK_SUCCESS)
         {
             g_f4.dead = true;
@@ -1707,6 +1725,7 @@ static void f4_build_step(void)
             g_f4.rcas_ok = false;
             F4L("F4l: the RCAS sets could not be made - Sharpness and Color do nothing this session, FSR4 runs\n");
         }
+    g_f4.set_hist = (ok && g_f4.hist_ok) ? f4_set(F4_PIPE_HIST, k_f4_hist_b, 2, 0) : VK_NULL_HANDLE;
     if (!ok)
     {
         f4_variant_fail("a descriptor set could not be made");
@@ -1790,7 +1809,9 @@ static bool f4_build_slot(uint64_t seq, const f4_key &K)
     /* F4l: + the last dispatch (F4u: RCAS and / or the colour grade) while the Sharpness or the Color row is not OFF
      * (a block with both OFF is F4k's, word for word) */
     const bool rcas = g_f4.rcas_ok && (f4_sharp_now() != 0 || f4_color_now() != 0);
-    const int ndisp = V.nk + 1 + (rcas ? 1 : 0); /* F4f: one exposure dispatch; every dispatch ends with its barrier */
+    const bool hist = g_f4.hist_ok && g_f4.set_hist != VK_NULL_HANDLE;
+    const int chain_off = 1 + (hist ? 1 : 0);
+    const int ndisp = V.nk + chain_off + (rcas ? 1 : 0);
     for (int d = 0; d < ndisp; d++)
     {
         if (rcas && d == ndisp - 1)
@@ -1801,8 +1822,16 @@ static bool f4_build_slot(uint64_t seq, const f4_key &K)
             vkCmdDispatch(cmd, (K.ow + 7u) / 8u, (K.oh + 7u) / 8u, 1);
             continue;
         }
-        /* the exposure first (the chain's pre and head read it), then the chain in order */
-        const int k = d == 0 ? F4_PIPE_EXP : d - 1;
+        if (hist && d == 1)
+        {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_f4.pipe[F4_PIPE_HIST]);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_f4.pl[F4_PIPE_HIST], 0, 1,
+                                    &g_f4.set_hist, 0, nullptr);
+            vkCmdDispatch(cmd, F4_HIST_GX, F4_HIST_GY, 1);
+            continue;
+        }
+        /* the exposure first, optional history rescale second, then the chain in order */
+        const int k = d == 0 ? F4_PIPE_EXP : d - chain_off;
         const VkDescriptorSet set = d == 0          ? g_f4.set_slot[i][2]
                                     : k == 0        ? g_f4.set_slot[i][0]
                                     : k == V.nk - 1 ? g_f4.set_slot[i][1]

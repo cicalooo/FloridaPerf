@@ -34,25 +34,17 @@ static const char *const FG_SETTINGS[] = {
     "fan-70", "fan-65", "fan-60", "fan-55", "fan-50"};
 
 static const struct fg_profile FG_PROFILES[] = {
-    {"perf-40-80", "40->80 Performance (default, Base PS5 120 Hz HDR)", GP_MODEL_UNKNOWN, 0u,
-     {"fsr3", "gens1", "f4-fg", "patch-fps-40", "patch-120hz", "hudalways", "antilag", "late", "noadapt",
-      "upscaler-fsr4", "fsr4-skip-taa", "render-1080", "upscale-keep", "lodbias-auto", "menufps-120", "patch-noblur",
-      "patch-seriess", "patch-lightgfx", "patch-skipintro", "patch-closefix", NULL}},
-    {"smooth-30-60", "30->60 Smooth (1080p, steady 30->60 in heavy areas)", GP_MODEL_UNKNOWN, 0u,
+    {"perf-60plus", "60FPS+ Performance (default, Base PS5 120 Hz HDR)", GP_MODEL_UNKNOWN, 0u,
+     {"fsr3", "gens1", "f4-fg", "patch-fps-unlock", "patch-120hz", "hudalways", "antilag", "late", "noadapt",
+      "upscaler-taa", "upscaler-fsr4", "fsr4-skip-taa", "render-1080", "upscale-keep", "lodbias-auto",
+      "menufps-120", "patch-noblur", "patch-seriess", "patch-lightgfx", "patch-skipintro", "patch-closefix", NULL}},
+    {"smooth-60", "60FPS Smooth (1080p Performance, steady 30->60)", GP_MODEL_UNKNOWN, 0u,
      {"fsr3", "gens1", "f4-fg", "fps30", "patch-120hz", "hudalways", "antilag", "late",
-      "upscaler-fsr4", "fsr4-skip-taa", "render-1080", "upscale-keep", "lodbias-auto", "menufps-120", "patch-noblur",
-      "patch-seriess", "patch-lightgfx", "patch-skipintro", "patch-closefix", NULL}},
-    {"quality-30-60", "30->60 Quality (native 1440p, PS5 Mode graphics)", GP_MODEL_UNKNOWN, 0u,
+      "upscaler-taa", "upscaler-fsr4", "fsr4-skip-taa", "render-1080", "upscale-keep", "lodbias-auto",
+      "menufps-120", "patch-noblur", "patch-seriess", "patch-lightgfx", "patch-skipintro", "patch-closefix", NULL}},
+    {"ps5-60", "60FPS PS5 Mode (native 1440p, stock PS5 graphics)", GP_MODEL_UNKNOWN, 0u,
      {"fsr3", "gens1", "f4-fg", "fps30", "patch-120hz", "hudalways", "antilag", "late",
       "menufps-120", "patch-noblur", "patch-lightgfx-off", "patch-skipintro", "patch-closefix", NULL}},
-    {"bonus-40-120", "40->120 Bonus 3x (FSR3, 1080p -> 1440p)", GP_MODEL_UNKNOWN, 0u,
-     {"fsr3", "f4-fg", "f4-x3", "patch-fps-40", "patch-120hz", "hudalways", "antilag", "late",
-      "upscaler-fsr4", "fsr4-skip-taa", "render-1080", "upscale-keep", "lodbias-auto", "menufps-120", "patch-noblur",
-      "patch-seriess", "patch-lightgfx", "patch-skipintro", "patch-closefix", NULL}},
-    {"bonus-30-120", "30->120 Bonus 4x (FSR3, 1080p -> 1440p)", GP_MODEL_UNKNOWN, 0u,
-     {"fsr3", "f4-fg", "f4-x4", "fps30", "patch-120hz", "hudalways", "antilag", "late",
-      "upscaler-fsr4", "fsr4-skip-taa", "render-1080", "upscale-keep", "lodbias-auto", "menufps-120", "patch-noblur",
-      "patch-seriess", "patch-lightgfx", "patch-skipintro", "patch-closefix", NULL}},
 };
 #define FG_PROFILE_N (sizeof(FG_PROFILES) / sizeof(FG_PROFILES[0]))
 

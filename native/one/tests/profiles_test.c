@@ -98,17 +98,17 @@ static int current_mm_mode(void) {
 #define BASE_1270 GP_MODEL_BASE, 0x12700000u
 
 int main(void) {
-    fresh("clean install defaults to 40->80 Performance (HDR ON, FSR3, 120 Hz)");
+    fresh("clean install defaults to 60FPS+ Performance (HDR ON, FSR3+FSR4, 120 Hz)");
     fg_cleanup();
     CHECK(!strstr(g_out, "cleanup:"), "no cleanup line when nothing was left");
     fg_profiles(BASE_1270);
-    CHECK(!strcmp(mark(), "perf-40-80\n"), "default mark is perf-40-80");
-    CHECK(current_mm_mode() == MODE_40_80, "default profile maps to MODE_40_80");
+    CHECK(!strcmp(mark(), "perf-60plus\n"), "default mark is perf-60plus");
+    CHECK(current_mm_mode() == MODE_60PLUS, "default profile maps to MODE_60PLUS");
     CHECK(has("ps5-fg-fsr3") && has("ps5-fg-hudalways") && has("ps5-fg-patch-120hz") &&
-              has("ps5-fg-patch-fps-40") && has("ps5-fg-late") && has("ps5-fg-noadapt") &&
-              has("ps5-fg-upscaler-fsr4") && has("ps5-fg-render-1080") && has("ps5-fg-patch-seriess") &&
-              has("ps5-fg-patch-lightgfx") && has("ps5-fg-patch-skipintro"),
-          "perf-40-80 switches set");
+              has("ps5-fg-patch-fps-unlock") && has("ps5-fg-late") && has("ps5-fg-noadapt") &&
+              has("ps5-fg-upscaler-taa") && has("ps5-fg-upscaler-fsr4") && has("ps5-fg-render-1080") &&
+              has("ps5-fg-patch-seriess") && has("ps5-fg-patch-lightgfx") && has("ps5-fg-patch-skipintro"),
+          "perf-60plus switches set (including upscaler-taa for FSR4+1080p)");
     g_out[0] = 0;
     fg_profiles(BASE_1270);
     CHECK(g_out[0] == 0, "next start leaves existing settings untouched");
@@ -131,11 +131,9 @@ int main(void) {
         const char *id;
         int mode;
     } want_modes[] = {
-        {"perf-40-80", MODE_40_80},
-        {"smooth-30-60", MODE_30_60},
-        {"quality-30-60", MODE_30_60},
-        {"bonus-40-120", MODE_40_120},
-        {"bonus-30-120", MODE_30_120},
+        {"perf-60plus", MODE_60PLUS},
+        {"smooth-60", MODE_60},
+        {"ps5-60", MODE_60},
     };
     for (size_t i = 0; i < sizeof(want_modes) / sizeof(want_modes[0]); i++) {
         char req[64];
@@ -146,16 +144,17 @@ int main(void) {
         CHECK(current_mm_mode() == want_modes[i].mode, "profile maps to expected MODE_*");
         CHECK(has("ps5-fg-fsr3") && has("ps5-fg-hudalways") && has("ps5-fg-patch-120hz"),
               "profile sets fsr3, hudalways, 120hz");
-        if (strcmp(want_modes[i].id, "quality-30-60") == 0)
+        if (strcmp(want_modes[i].id, "ps5-60") == 0)
             CHECK(has("ps5-fg-patch-lightgfx-off") && !has("ps5-fg-patch-seriess") && !has("ps5-fg-patch-lightgfx"),
-                  "quality-30-60 uses PS5 Mode stock graphics");
+                  "ps5-60 uses PS5 Mode stock graphics");
         else
-            CHECK(has("ps5-fg-patch-seriess") && has("ps5-fg-patch-lightgfx") && !has("ps5-fg-patch-lightgfx-off"),
-                  "performance/smooth/bonus profiles use lowered Performance graphics");
+            CHECK(has("ps5-fg-patch-seriess") && has("ps5-fg-patch-lightgfx") && !has("ps5-fg-patch-lightgfx-off") &&
+                      has("ps5-fg-upscaler-taa") && has("ps5-fg-upscaler-fsr4"),
+                  "perf-60plus/smooth-60 use Performance graphics + FSR4 1080p");
     }
 
     fresh("mode round-trip across mm_on -> mm_mode");
-    static const int modes[] = {MODE_40_80, MODE_30_60, MODE_40_120, MODE_30_120, MODE_OFF};
+    static const int modes[] = {MODE_60PLUS, MODE_60, MODE_OFF};
     for (size_t m = 0; m < sizeof(modes) / sizeof(modes[0]); m++) {
         bool on[MM_N];
         for (int s = 0; s < MM_N; s++)
@@ -164,14 +163,14 @@ int main(void) {
     }
 
     fresh("requested profile clears stale menu settings while keeping presets");
-    mk("ps5-fg-profile-perf-40-80");
+    mk("ps5-fg-profile-perf-60plus");
     mk("ps5-fg-rcas-med");
     mk("ps5-fg-color-cinema");
-    mk("ps5-fg-upscaler-taa");
+    mk("ps5-fg-render-720");
     mk("ps5-fg-presets");
     mkfile("ps5-fg-presets/mine.txt", "x\n");
     fg_profiles(BASE_1270);
-    CHECK(!has("ps5-fg-rcas-med") && !has("ps5-fg-color-cinema") && !has("ps5-fg-upscaler-taa"),
+    CHECK(!has("ps5-fg-rcas-med") && !has("ps5-fg-color-cinema") && !has("ps5-fg-render-720"),
           "old menu settings cleared");
     CHECK(has("ps5-fg-presets/mine.txt"), "user presets kept");
 

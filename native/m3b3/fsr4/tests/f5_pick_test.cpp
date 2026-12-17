@@ -1438,7 +1438,7 @@ int main(void)
         }
     }
 
-    /* FloridaPerf: Base PS5 1440p-only memory tiering + fixed 40->80, 30->60, 40->120 (3x), 30->120 (4x) mode rules */
+    /* FloridaPerf: Base PS5 1440p-only memory tiering + fixed OFF / 60FPS / 60FPS+ mode rules */
     {
         uint64_t take = 0;
         /* With 440 MiB free (tight for 4K 286 + 178 + 80 = 544 MiB), Base PS5 1440p-only fits 168 + 178 + 80 = 426 MiB */
@@ -1450,20 +1450,10 @@ int main(void)
                       F5_TIER_X4 &&
                   take == MIB(168),
               "floridaperf: 1440p-only x4 fits at 520 MiB free");
-        CHECK(f5_gens_for_mode(false, true, true, true, MODE_40_80, false) == 0u, "floridaperf: fg off -> 0");
+        CHECK(f5_gens_for_mode(false, true, true, true, MODE_60PLUS, false) == 0u, "floridaperf: fg off -> 0");
         CHECK(f5_gens_for_mode(true, true, true, true, MODE_OFF, false) == 0u, "floridaperf: MODE_OFF -> 0");
-        CHECK(f5_gens_for_mode(true, true, true, true, MODE_40_80, false) == 1u, "floridaperf: 40->80 -> 1");
-        CHECK(f5_gens_for_mode(true, true, true, true, MODE_30_60, false) == 1u, "floridaperf: 30->60 -> 1");
-        CHECK(f5_gens_for_mode(true, true, true, true, MODE_40_120, false) == 2u, "floridaperf: 40->120 -> 2");
-        CHECK(f5_gens_for_mode(true, false, false, false, MODE_40_120, false) == 1u,
-              "floridaperf: 40->120 falls back to 2x when x3 unavailable");
-        CHECK(f5_gens_for_mode(true, true, true, true, MODE_30_120, false) == 3u, "floridaperf: 30->120 -> 3");
-        CHECK(f5_gens_for_mode(true, true, true, true, MODE_30_120, true) == 2u,
-              "floridaperf: 30->120 with x3cap -> 2");
-        CHECK(f5_gens_for_mode(true, true, false, true, MODE_30_120, false) == 2u,
-              "floridaperf: 30->120 without x4_ready -> 2");
-        CHECK(f5_gens_for_mode(true, false, false, false, MODE_30_120, false) == 1u,
-              "floridaperf: 30->120 without FSR3 -> 1");
+        CHECK(f5_gens_for_mode(true, true, true, true, MODE_60PLUS, false) == 1u, "floridaperf: 60FPS+ -> 1");
+        CHECK(f5_gens_for_mode(true, true, true, true, MODE_60, false) == 1u, "floridaperf: 60FPS -> 1");
     }
 
     printf("f5_pick_test: %d checks, %d failed\n", g_checks, g_failed);

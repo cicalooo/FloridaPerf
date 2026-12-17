@@ -171,8 +171,7 @@ static int gp_is_fov(const char *id) { return strncmp(id, "fov-", 4) == 0; }
  * darken the screen's corners and edges, which frame generation warps with the world; depth of field and lens flares
  * cost GPU time on a base PS5 (a tester 12-09: Sword's build held 30 -> 60 there, F4x without these did not) */
 static int gp_is_builtin(const char *id) {
-    return strcmp(id, "noblur") == 0 || strcmp(id, "novignette") == 0 || strcmp(id, "nodarkedges") == 0 ||
-           strcmp(id, "nodof") == 0 || strcmp(id, "nolensflare") == 0;
+    return strcmp(id, "noblur") == 0 || strcmp(id, "novignette") == 0;
 }
 /* another tool's form of a built-in patch with the same effect, counted as in place and not written over: VI-Patch's
  * payload switches the vignette with one byte a site (jne -> jno, the same target; OF is clear after "test" and after
@@ -582,14 +581,14 @@ int one_patch_game(int pid) {
         }
         n += want[i];
     }
-    /* 120 Hz output with no frame-rate patch: keep 30 fps if /data/ps5-fg-fps30 is set (30->60 or bonus 30->120);
-     * otherwise switch 40 LOCK on so the game's world-step matches 40 fps (40->80 default or bonus 40->120). */
+    /* 120 Hz output with no frame-rate patch: keep 30 fps if /data/ps5-fg-fps30 is set (60FPS or OFF);
+     * otherwise switch 60 FPS unlock on so 60FPS+ scales cleanly in 120 Hz HDR. */
     const int fps30 = gp_on("fps30") || stat("/data/ps5-fg-fps30", &(struct stat){0}) == 0;
     if (!fps && gp_on("120hz") && fps30 && !said)
-        out("game patches: 120 Hz output with the game's own 30 fps (/data/ps5-fg-fps30) - no 40 LOCK\n");
+        out("game patches: 120 Hz output with 30 fps step (/data/ps5-fg-fps30) - no fps unlock\n");
     if (!fps && gp_on("120hz") && !fps30)
         for (int i = 0; i < GP_COUNT; i++)
-            if (strcmp(GP_PATCHES[i].id, "fps-40") == 0 && !want[i]) {
+            if (strcmp(GP_PATCHES[i].id, "fps-unlock") == 0 && !want[i]) {
                 want[i] = 1;
                 n++;
                 if (!said)

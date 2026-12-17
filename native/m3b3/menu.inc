@@ -176,7 +176,7 @@ static ssize_t menu_read_file(const char *path, char *buf, size_t cap)
 }
 
 /* ---- presets ---- */
-#define MP_BUILTIN 5
+#define MP_BUILTIN 3
 #define MP_USER_MAX 10
 #define MP_AUTO_VAL -2 /* a player's "key=auto": what AUTO picks on this console */
 #define MP_DIR "/data/ps5-fg-presets"
@@ -204,7 +204,7 @@ struct mp_key
     const char *names[5];
 };
 static const mp_key MP_KEYS[] = {
-    {"mode", IT_MODE, {"40-80", "30-60", "40-120", "30-120", "off"}},
+    {"mode", IT_MODE, {"60plus", "60", "off", nullptr, nullptr}},
     {"generator", IT_GEN, {"fsr3", "motion", nullptr, nullptr, nullptr}},
     {"sharpness", IT_RCAS, {"off", "low", "med", "high", nullptr}},
     {"color", IT_COLOR, {"off", "subtle", "vivid", "cinema", nullptr}},
@@ -223,12 +223,11 @@ static const mp_key MP_KEYS[] = {
 /* FloridaPerf built-in presets for Base PS5 · 120 Hz HDR */
 static void mp_builtin(int k, mp_preset &p)
 {
-    static const char *const NAMES[MP_BUILTIN] = {
-        "40→80 PERF", "30→60 SMOOTH", "30→60 QUALITY", "40→120 3X", "30→120 4X"};
+    static const char *const NAMES[MP_BUILTIN] = {"60FPS+ PERF", "60FPS SMOOTH", "60FPS PS5"};
     snprintf(p.name, sizeof(p.name), "%s", NAMES[k]);
     p.file[0] = 0;
     memset(p.v, -1, sizeof(p.v));
-    p.v[IT_MODE] = MODE_40_80;
+    p.v[IT_MODE] = MODE_60PLUS;
     p.v[IT_GEN] = GEN_FSR3;
     p.v[IT_RCAS] = 0;
     p.v[IT_COLOR] = 0;
@@ -241,17 +240,20 @@ static void mp_builtin(int k, mp_preset &p)
     p.v[IT_MENUFPS] = 2; /* 120 */
     p.v[IT_GFXMODE] = GFX_PERF;
     p.v[IT_SKIPINTRO] = 1;
+    p.v[IT_UPSCALER] = G6_FSR4_F4 ? UPS_FSR4 : UPS_TAA;
+    p.v[IT_F4TAA] = 1;
     p.v[IT_RENDER] = 1; /* 1080P */
     p.v[IT_ULKEEP] = 1;
     p.v[IT_LODBIAS] = 1;
-    if (k == 1) /* 30->60 SMOOTH: 1080p held 2 vblanks per image */
-        p.v[IT_MODE] = MODE_30_60;
-    else if (k == 2) /* 30->60 QUALITY: native 1440p, stock PS5 graphics */
-        p.v[IT_MODE] = MODE_30_60, p.v[IT_RENDER] = 0, p.v[IT_GFXMODE] = GFX_PS5;
-    else if (k == 3) /* bonus 3x */
-        p.v[IT_MODE] = MODE_40_120;
-    else if (k == 4) /* bonus 4x */
-        p.v[IT_MODE] = MODE_30_120;
+    if (k == 1) /* 60FPS SMOOTH: 1080p Performance held 2 vblanks per image */
+        p.v[IT_MODE] = MODE_60;
+    else if (k == 2) /* 60FPS PS5: native 1440p, stock PS5 graphics */
+    {
+        p.v[IT_MODE] = MODE_60;
+        p.v[IT_UPSCALER] = UPS_OFF;
+        p.v[IT_RENDER] = 0;
+        p.v[IT_GFXMODE] = GFX_PS5;
+    }
 }
 static void mp_builtins(void)
 {
@@ -262,7 +264,7 @@ static void mp_builtins(void)
 static void mp_stock(mp_preset &p)
 {
     memset(p.v, -1, sizeof(p.v));
-    p.v[IT_MODE] = MODE_40_80, p.v[IT_GEN] = GEN_FSR3, p.v[IT_RCAS] = 0, p.v[IT_COLOR] = 0, p.v[IT_BLUR] = BLUR_OFF;
+    p.v[IT_MODE] = MODE_60PLUS, p.v[IT_GEN] = GEN_FSR3, p.v[IT_RCAS] = 0, p.v[IT_COLOR] = 0, p.v[IT_BLUR] = BLUR_OFF;
     p.v[IT_HUD] = HUD_ALWAYS, p.v[IT_UIMASK] = UIM_ON, p.v[IT_SCENE] = SCENE_REAL, p.v[IT_ANTILAG] = 0;
     p.v[IT_ADAPT] = 0, p.v[IT_MENUFPS] = 0, p.v[IT_GFXMODE] = GFX_PERF;
 }
@@ -319,15 +321,11 @@ static const char *mp_make_help(int shown, bool stock)
     if (shown >= 0)
         mp_summary(sum, sizeof(sum), g_mp[shown]);
     if (shown == 0)
-        snprintf(l1, sizeof(l1), "Default for Base PS5 · 120 Hz HDR: balanced 40→80 VRR");
+        snprintf(l1, sizeof(l1), "Default (120 Hz HDR): 60FPS+ Performance (1080p FSR4):");
     else if (shown == 1)
-        snprintf(l1, sizeof(l1), "Locked 30→60 smoothness (each frame held 2 vblanks):");
+        snprintf(l1, sizeof(l1), "Locked 60FPS Smoothness (1080p FSR4, 2 vblanks):");
     else if (shown == 2)
-        snprintf(l1, sizeof(l1), "Native 1440p picture quality at locked 30→60:");
-    else if (shown == 3)
-        snprintf(l1, sizeof(l1), "Bonus 3x (opt-in): 40 real + 2 generated frames:");
-    else if (shown == 4)
-        snprintf(l1, sizeof(l1), "Bonus 4x (opt-in): 30 real + 3 generated (needs FSR4):");
+        snprintf(l1, sizeof(l1), "Native 1440p PS5 graphics at locked 60FPS:");
     else if (shown >= MP_BUILTIN)
         snprintf(l1, sizeof(l1), "Yours, from /data/ps5-fg-presets/%s:", g_mp[shown].file);
     else if (stock)
@@ -865,13 +863,13 @@ static void menu_write_switches(void)
     if (mode != MODE_OTHER)
     {
         flag_set("f4-fg", mode != MODE_OFF);
-        flag_set("f4-x3", mode == MODE_40_120);
-        flag_set("f4-x4", mode == MODE_30_120);
+        flag_set("f4-x3", false);
+        flag_set("f4-x4", false);
         flag_set("gens0", mode == MODE_OFF);
-        flag_set("gens1", mode == MODE_40_80 || mode == MODE_30_60);
-        flag_set("fps30", mode == MODE_30_60 || mode == MODE_30_120 || mode == MODE_OFF);
-        flag_set("patch-fps-40", mode == MODE_40_80 || mode == MODE_40_120);
-        flag_set("patch-fps-unlock", false);
+        flag_set("gens1", mode == MODE_60PLUS || mode == MODE_60);
+        flag_set("fps30", mm_wants_30fps(mode));
+        flag_set("patch-fps-unlock", mode == MODE_60PLUS);
+        flag_set("patch-fps-40", false);
         flag_set("patch-fps-full", false);
         flag_set("patch-120hz", true);
     }
@@ -1189,10 +1187,10 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
         pad_apply(d); /* padhook.inc: a test tool, off unless /data/ps5-fg-testpad */
     const uint32_t own = *(const uint32_t *)d;
     const uint64_t now = tsc();
-    /* System UI / Create (Share) menu intercepts pad input (bit 31 = SCE_PAD_BUTTON_INTERCEPTED). */
+    /* System UI / Create (Share) / Home menu intercepts pad input (bit 31 = SCE_PAD_BUTTON_INTERCEPTED). */
     if ((own & 0x80000000u) != 0u)
     {
-        __atomic_store_n(&g_sys_ui_until, now + NS_TO_TSC(500000000ull), __ATOMIC_RELEASE);
+        __atomic_store_n(&g_sys_ui_until, now + NS_TO_TSC(1500000000ull), __ATOMIC_RELEASE);
         if (!__atomic_exchange_n(&g_sys_ui_open, true, __ATOMIC_ACQ_REL))
             __atomic_add_fetch(&g_sys_ui_enters, 1u, __ATOMIC_RELAXED);
     }
