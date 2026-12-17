@@ -866,9 +866,9 @@ static uint64_t fit_vblank_checked(int32_t handle, int32_t *rc_out)
 {
     uint64_t vb = 0;
     double last_hz = 0.0;
-    for (int tries = 0; tries < 4; tries++)
+    for (int tries = 0; tries < 2; tries++)
     {
-        vb = fit_vblank(handle, 240, rc_out);
+        vb = fit_vblank(handle, 60, rc_out);
         const double hz = vb ? (double)g_tsc_hz / (double)vb : 0.0;
         last_hz = hz;
         if (vb && refresh_known(hz) > 0.0)

@@ -365,8 +365,8 @@ static void f4s_poll(void)
     else if (__atomic_load_n(&g_f4q_fg_hold, __ATOMIC_ACQUIRE) != 0u)
         snprintf(why, sizeof(why), "Frame gen is held (%#x: a reset, the odd shape or a capture)",
                  __atomic_load_n(&g_f4q_fg_hold, __ATOMIC_ACQUIRE));
-    else if (g_f4s.reset_any && since < 120u)
-        snprintf(why, sizeof(why), "%llu of 120 real frames since the game's last reset", (unsigned long long)since);
+    else if (g_f4s.reset_any && since < 30u)
+        snprintf(why, sizeof(why), "%llu of 30 real frames since the game's last reset", (unsigned long long)since);
     bool short_k = false;
     if (!why[0])
     {

@@ -658,8 +658,8 @@ dyn_done:
     /* ---- wait for the thread to mmap ---- */
     out("thread entry at %#lx; waiting for its mmap...\n", (unsigned long)(cave + THREAD_ENTRY_OFF));
     int waited = 0;
-    for (; waited < 1800; waited++) {
-        sleep_ms(100);
+    for (; waited < 12000; waited++) {
+        sleep_ms(15);
         rd(pid, data, &s, sizeof(s));
         if (s.alloc_done)
             break;
@@ -669,7 +669,7 @@ dyn_done:
         }
     }
     rd(pid, data, &s, sizeof(s));
-    out("after %d ms: created %lu rc %ld tid %#lx | alloc_done %lu alloc_base %#lx alloc_errno %ld\n", waited * 100,
+    out("after %d ms: created %lu rc %ld tid %#lx | alloc_done %lu alloc_base %#lx alloc_errno %ld\n", waited * 15,
         (unsigned long)s.created, (long)s.create_rc, (unsigned long)s.tid, (unsigned long)s.alloc_done,
         (unsigned long)s.alloc_base, (long)s.alloc_errno);
     out("  SetFlip-hook (late, game thread) alloc: sf_mod_rc %ld sf_pool_rc %ld alloc_pre %#lx pool_base %#lx\n",
@@ -768,6 +768,19 @@ dyn_done:
 
     /* ---- apply relocations (RELATIVE + GLOB_DAT/JUMP_SLOT imports) ---- */
     {
+        uint32_t needed_h[MAX_NEEDED] = {0};
+        char needed_so[MAX_NEEDED][64] = {{0}};
+        for (int mi = 0; mi < n_needed; mi++) {
+            const char *nm = (needed[mi] < strsz) ? (const char *)(testmod + strtab_off + needed[mi]) : "";
+            size_t k = 0;
+            for (; nm[k] && k < sizeof(needed_so[mi]) - 1; k++)
+                needed_so[mi][k] = nm[k];
+            needed_so[mi][k] = 0;
+            const size_t sl = strlen(needed_so[mi]);
+            if (sl >= 4 && sl + 1 < sizeof(needed_so[mi]) && strcmp(needed_so[mi] + sl - 4, ".prx") == 0)
+                strcpy(needed_so[mi] + sl - 4, ".sprx");
+            (void)kernel_dynlib_handle(pid, needed_so[mi], &needed_h[mi]);
+        }
         const int nrela = (int)(relasz / sizeof(Elf64_Rela));
         int rel_applied = 0, imp_applied = 0, imp_failed = 0;
         for (int i = 0; i < nrela; i++) {
@@ -805,23 +818,6 @@ dyn_done:
                     imp_failed++;
                     continue;
                 }
-                /* soname for module_id: the module_id-th DT_NEEDED (1-based) */
-                char soname[64];
-                {
-                    const char *nm = (needed[module_id - 1] < strsz)
-                                         ? (const char *)(testmod + strtab_off + needed[module_id - 1])
-                                         : "";
-                    size_t k = 0;
-                    for (; nm[k] && k < sizeof(soname) - 1; k++)
-                        soname[k] = nm[k];
-                    soname[k] = 0;
-                    /* the module records ".prx"; kernel_dynlib_handle wants ".sprx" */
-                    const size_t sl = strlen(soname);
-                    /* ".sprx" is one byte longer than ".prx": only rename when it still fits
-                     * (sl == 63 would write the NUL one byte past soname[64]) */
-                    if (sl >= 4 && sl + 1 < sizeof(soname) && strcmp(soname + sl - 4, ".prx") == 0)
-                        strcpy(soname + sl - 4, ".sprx");
-                }
                 char nid[32];
                 {
                     size_t nlen = (size_t)(h1 - mangled);
@@ -830,9 +826,10 @@ dyn_done:
                     memcpy(nid, mangled, nlen);
                     nid[nlen] = 0;
                 }
-                uint32_t h = 0;
+                const uint32_t h = needed_h[module_id - 1];
+                const char *const soname = needed_so[module_id - 1];
                 intptr_t addr = 0;
-                if (kernel_dynlib_handle(pid, soname, &h) == 0 && h != 0)
+                if (h != 0)
                     addr = kernel_dynlib_resolve(pid, h, nid);
                 if (addr) {
                     const uint64_t value = (uint64_t)addr + (uint64_t)r.r_addend; /* GLOB_DAT/64: S + addend */
@@ -895,8 +892,8 @@ dyn_done:
         const uint64_t one = 1;
         wr(pid, data + __builtin_offsetof(struct alloc_shared, image_ready), &one, 8, NULL);
         int w2 = 0;
-        for (; w2 < 300; w2++) { /* up to 30 s for the thread to read ~21 MB */
-            sleep_ms(100);
+        for (; w2 < 2000; w2++) { /* up to 30 s for the thread to read ~21 MB */
+            sleep_ms(15);
             rd(pid, data, &s, sizeof(s));
             if (s.image_loaded)
                 break;
@@ -972,8 +969,8 @@ dyn_done:
     /* the full LSFG bring-up compiles ~76 pipelines: ~11 s on 11.40, ~3 min on 13.00 under the backport
      * shim (run m3b3c-bringup-20261128-072016), then the frame loop's warm-up. Wait up to 6 min: giving up
      * early restores the GOT and reports a failure while module_start is still working. */
-    for (; waited < 3600; waited++) {
-        sleep_ms(100);
+    for (; waited < 24000; waited++) {
+        sleep_ms(15);
         rd(pid, data, &s, sizeof(s));
         if (s.called)
             break;
@@ -1050,7 +1047,7 @@ restore:
     {
         const uint64_t zero = 0;
         wr(pid, data + __builtin_offsetof(struct alloc_shared, run), &zero, 8, NULL);
-        sleep_ms(100);
+        sleep_ms(20);
         if (s.called && s.call_result == 0) {
             /* M3d: the module's frame loop owns the SetFlip GOT from here (its hook restores
              * the original itself when its burst ends); restoring here would kill it. */

@@ -88,9 +88,9 @@ int m3b3c_main(void);
 #else
 #define ONE_NAME ONE_NAME_T
 #endif
-#define WORLD_SAMPLE_MS 500
-#define WORLD_MIN_CALLS 8   /* per sample: >= 16 calls/s (the game runs ~40) */
-#define WORLD_SAMPLES 10    /* in a row: 5 s of world */
+#define WORLD_SAMPLE_MS 250
+#define WORLD_MIN_CALLS 4   /* per sample: >= 16 calls/s (the game runs ~40) */
+#define WORLD_SAMPLES 4     /* in a row: 1.0 s of world */
 #define WORLD_MAX_S (30 * 60)
 
 _Static_assert(VA_REG_DATA + sizeof(struct reg_shared) <= VA_COUNT, "reg_shared overlaps the stub counter");
@@ -303,7 +303,7 @@ static int set_ptrs(pid_t pid, size_t n, const uintptr_t *at, const uint64_t *va
  * every call (seen_calls) and keeps the latest one's arguments (last[]); the attribute struct it points at is read
  * right away (it may already be gone - it is often on the caller's stack) because its pixel format says SDR or HDR. */
 #ifndef ONE_REG_WATCH_S
-#define ONE_REG_WATCH_S 30 /* how long to keep watching after the module is in */
+#define ONE_REG_WATCH_S 5 /* how long to keep watching after the module is in */
 #endif
 static uint64_t g_reg_seen = 0;
 static void watch_registrations(pid_t pid, uintptr_t base, const char *when) {
@@ -491,7 +491,7 @@ static int wait_for_world(pid_t pid, uintptr_t base) {
         out("WARNING: could not put upscaler apply slot(s) back: not loading (mvview would refuse it)\n");
         return 0;
     }
-    sleep_ms(200);
+    sleep_ms(50);
     if (!world)
         out("no world after %d min: stopping, nothing loaded (slots restored)\n", WORLD_MAX_S / 60);
     else
@@ -774,10 +774,10 @@ int main(void) {
     const uintptr_t base = pid > 0 ? (uintptr_t)kernel_dynlib_mapbase_addr(pid, 0) : 0;
     struct reg_shared rs;
     /* the hook finishes the combined registration on the game's thread; give it a moment instead of a single read */
-    for (int i = 0; base && i < 400; i++) {
+    for (int i = 0; base && i < 1000; i++) {
         if (rd(pid, base + VA_REG_DATA, &rs, sizeof(rs)) == 0 && rs.magic == REG_MAGIC && rs.expanded)
             break;
-        sleep_ms(25);
+        sleep_ms(10);
     }
     if (!base || rd(pid, base + VA_REG_DATA, &rs, sizeof(rs)) != 0 || rs.magic != REG_MAGIC || !rs.expanded) {
         out("the extra display buffers are not registered (pid %d, expanded %lu): frame generation cannot show its "

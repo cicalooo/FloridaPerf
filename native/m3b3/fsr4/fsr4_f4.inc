@@ -85,6 +85,7 @@
  *     picture may ghost for a few frames;
  *   - anything else the upscaler's compute passes write besides the output image is not written either. */
 #define F4_FLAG_SKIP_TAA "/data/ps5-fg-fsr4-skip-taa"
+#define F4_FLAG_PFP_BARRIER "/data/ps5-fg-fsr4-pfp-barrier" /* opt-out of ME barriers in FSR4 inline blocks */
 #define F4L(...) flog(F4_LOG, __VA_ARGS__)
 #define F4_RING 8u
 #define F4_MAX_WORDS 16384u
@@ -208,6 +209,7 @@ static struct
     VkPipelineLayout pl[F4_NPIPE];
     VkDescriptorSetLayout dsl[F4_NPIPE];
     VkShaderModule sm[F4_NPIPE];
+    bool pipe_alias[F4_NPIPE];
     /* the chain in use */
     int var, phase, step;
     bool failed[F4_NVAR];
@@ -323,6 +325,7 @@ static inline uint32_t f4_grade_word(void)
     return w | (__atomic_load_n(&g_f4_color_split, __ATOMIC_ACQUIRE) ? 0x80000000u : 0u);
 }
 static volatile int g_f4_skiptaa = 0;  /* F4f: 1 the game's TAA dispatches are skipped under our block (the switch) */
+static volatile int g_f4_pfp_barrier = 0; /* 0 = ME barriers (poll 4, default), 1 = stock PFP barriers */
 static volatile uint64_t g_f4_use = 1;  /* the next block the render thread takes (it alone writes this) */
 /* F4e: render threads between "may I insert" and "inserted" (f4_apply_after). The worker frees a chain only while
  * this is 0, read after it took g_f4_live_var away: a thread held up for longer than the drain's 200 ms between taking
@@ -1319,6 +1322,15 @@ static bool f4_pipeline(int k, const char *name, const uint32_t *spv, uint32_t w
 }
 static void f4_pipeline_destroy(int k)
 {
+    if (g_f4.pipe_alias[k])
+    {
+        g_f4.pipe_alias[k] = false;
+        g_f4.pipe[k] = VK_NULL_HANDLE;
+        g_f4.sm[k] = VK_NULL_HANDLE;
+        g_f4.pl[k] = VK_NULL_HANDLE;
+        g_f4.dsl[k] = VK_NULL_HANDLE;
+        return;
+    }
     if (g_f4.pipe[k])
         vkDestroyPipeline(g_f4.dev, g_f4.pipe[k], nullptr);
     if (g_f4.sm[k])
@@ -1558,9 +1570,36 @@ static void f4_build_step(void)
     if (g_f4.step == 0)
         F4L("chain %s (%s, %s): building - %d kernels, one a step; GAME TAA shows meanwhile\n", V.name,
             V.family ? "FSR4 FULL, the teacher" : "FSR4, the student", V.what, V.nk);
-    if (g_f4.step < V.nk)
+    while (g_f4.step < V.nk)
     {
         const f4_kern &K = V.k[g_f4.step];
+        int reuse = -1;
+        for (int prev = 0; prev < g_f4.step; prev++)
+        {
+            const f4_kern &P = V.k[prev];
+            if (P.spv != K.spv || P.words != K.words || P.nb != K.nb || !g_f4.pipe[prev])
+                continue;
+            bool match = true;
+            for (uint32_t j = 0; j < K.nb && match; j++)
+                match = P.b[j].n == K.b[j].n && P.b[j].kind == K.b[j].kind;
+            if (match)
+            {
+                reuse = prev;
+                break;
+            }
+        }
+        if (reuse >= 0)
+        {
+            g_f4.dsl[g_f4.step] = g_f4.dsl[reuse];
+            g_f4.pl[g_f4.step] = g_f4.pl[reuse];
+            g_f4.pipe[g_f4.step] = g_f4.pipe[reuse];
+            g_f4.sm[g_f4.step] = VK_NULL_HANDLE;
+            g_f4.pipe_alias[g_f4.step] = true;
+            F4L("  reuse   %-10s (same SPIR-V as %s)\n", K.name, V.k[reuse].name);
+            g_f4.step++;
+            continue;
+        }
+        g_f4.pipe_alias[g_f4.step] = false;
         if (!f4_pipeline(g_f4.step, K.name, K.spv, K.words, K.b, K.nb))
         {
             f4_variant_fail("a kernel did not compile");
@@ -1793,6 +1832,7 @@ static bool f4_build_slot(uint64_t seq, const f4_key &K)
     /* every dispatch's barrier: to our fence, with our values (rising in build order, which is the run order) */
     const uint64_t fence = (uint64_t)(uintptr_t)f4_fence();
     const uint32_t v0 = ++g_f4.fence_val;
+    const bool use_me = __atomic_load_n(&g_f4_pfp_barrier, __ATOMIC_ACQUIRE) == 0;
     uint32_t found = 0, w9 = 0, w16 = 0, q_rcas = 0;
     for (uint32_t p = 0; p + 17u <= n;)
     {
@@ -1802,15 +1842,20 @@ static bool f4_build_slot(uint64_t seq, const f4_key &K)
             continue;
         }
         uint32_t *const b = body + p;
+        const uint32_t v = ++g_f4.fence_val;
+        b[3] = b[10] = (uint32_t)fence;
+        b[4] = b[11] = (uint32_t)(fence >> 32);
+        b[5] = b[12] = v;
+        if (use_me && b[9] == 0x06000115u)
+        {
+            b[9] = 0x06000015u; /* ME wait (same safety, skips ~55 us PFP stall per barrier) */
+            b[16] = 4u;         /* RADV poll interval */
+        }
         if (found == 0)
         {
             w9 = b[9];
             w16 = b[16];
         }
-        const uint32_t v = ++g_f4.fence_val;
-        b[3] = b[10] = (uint32_t)fence;
-        b[4] = b[11] = (uint32_t)(fence >> 32);
-        b[5] = b[12] = v;
         found++;
         p += 17u;
         if (rcas && found == (uint32_t)ndisp - 1u)
@@ -2902,13 +2947,13 @@ static void f4q_reset_hold(void)
     if (!(hold & 1u))
         return;
     const bool late = TSC_NS(s_t0, tsc()) >= 15000000000ull;
-    if (seq - s_seq0 >= 30u || late)
+    if (seq - s_seq0 >= 15u || late)
     {
         __atomic_and_fetch(&g_f4q_fg_hold, ~1u, __ATOMIC_ACQ_REL);
         s_expired = late && wanted;
         if (fg)
             F4L("F4q: Frame gen back after the reset (%s; MOTION's history starts over)\n",
-                late ? "15 s: the reset did not come" : "30 real frames since it ran");
+                late ? "15 s: the reset did not come" : "15 real frames since it ran");
     }
 }
 
@@ -3784,7 +3829,8 @@ static void f4_poll(void)
     __atomic_store_n(&g_f4_jitmode, jm, __ATOMIC_RELEASE);
     __atomic_store_n(&g_f4_expmode, sw_on(F4_FLAG_EXP_STEP) ? 1 : 0, __ATOMIC_RELEASE);
     __atomic_store_n(&g_f4_nots, sw_on(F4_FLAG_NOTS) ? 1 : 0, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_f4_skiptaa, sw_on(F4_FLAG_SKIP_TAA) ? 1 : 0, __ATOMIC_RELEASE); /* F4f, experimental */
+    __atomic_store_n(&g_f4_skiptaa, sw_on(F4_FLAG_SKIP_TAA) ? 1 : 0, __ATOMIC_RELEASE); /* F4f, recommended under FSR4 */
+    __atomic_store_n(&g_f4_pfp_barrier, sw_on(F4_FLAG_PFP_BARRIER) ? 1 : 0, __ATOMIC_RELEASE);
     {
         /* F4r (P3): the motion factor's file (opened only while the switch cache says it is there) */
         const int k = sw_on(F4R_MVK_FILE) ? f4r_read_int(F4R_MVK_FILE, 1000) : 1000;
@@ -4003,17 +4049,24 @@ static void f4_tick(void)
                 want = v;
     const bool worker_behind = (__atomic_load_n(&g_flip_seq, __ATOMIC_ACQUIRE) -
                                 __atomic_load_n(&g_worker_done, __ATOMIC_ACQUIRE)) >= 2u;
+    const bool fg_live = __atomic_load_n(&g_f4fg_on, __ATOMIC_ACQUIRE) &&
+                         __atomic_load_n(&g_f4q_fg_hold, __ATOMIC_ACQUIRE) == 0u;
+    static uint32_t s_build_skip = 0;
+    const bool stall_build = (worker_behind && fg_live) ? ((s_build_skip++ & 1u) == 0u) : (s_build_skip = 0, false);
     switch (g_f4.phase)
     {
     case F4P_NONE:
         if (want < 0 || !have)
             break;
+        if (__atomic_load_n(&g_ul_ready, __ATOMIC_ACQUIRE) && __atomic_load_n(&g_ul_on, __ATOMIC_ACQUIRE) &&
+            __atomic_load_n(&g_ul_mode, __ATOMIC_ACQUIRE) != g_ul_applied)
+            break; /* wait for pending launch render switch before compiling a doomed chain */
         if (f4v_staged())
             break; /* F4v: a screenshot's staging sits in this reservation for about a second (it is taken only while
                     * a chain is READY, so a switch drains the old chain as always); the new chain is built after it */
         if (g_f4.base == 0)
         {
-            if (!worker_behind)
+            if (!stall_build)
                 f4_base_step();
             break;
         }
@@ -4028,7 +4081,7 @@ static void f4_tick(void)
             F4L("chain %s: the size pair changed while it was built\n", f4_var_tab[g_f4.var].name);
             f4_variant_destroy(); /* no block of it was ever built */
         }
-        else if (!worker_behind)
+        else if (!stall_build)
             f4_build_step();
         break;
     case F4P_READY:
@@ -4657,7 +4710,7 @@ static void *f4_status_thread(void *)
             F4L("15 s TAA skip: Game TAA under FSR4 = %s | frames with the TAA's dispatches skipped %llu (%llu "
                 "dispatch packets), frames with our block where the TAA still ran because its words did not pass the "
                 "list %llu | in all: %llu frames, %llu packets, %llu not passed\n",
-                __atomic_load_n(&g_f4_skiptaa, __ATOMIC_ACQUIRE) ? "SKIP (experimental)" : "RUN (the default)",
+                __atomic_load_n(&g_f4_skiptaa, __ATOMIC_ACQUIRE) ? "SKIP (recommended)" : "RUN",
                 (unsigned long long)(sk[0] - w_skip[0]), (unsigned long long)(sk[1] - w_skip[1]),
                 (unsigned long long)(sk[2] - w_skip[2]), (unsigned long long)sk[0], (unsigned long long)sk[1],
                 (unsigned long long)sk[2]);

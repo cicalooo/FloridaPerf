@@ -247,7 +247,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"☀", "FSR4 exposure", 2, {"SMOOTH", "STEP"},
      "SMOOTH: FSR4 exposure follows scene with no reset.\nSTEP: resets on each step. Applies at once."},
     {"⚡", "Game TAA under FSR4", 2, {"RUN", "SKIP"},
-     "SKIP saves GPU time under FSR4; alpha stays old and\nTAA ghosts briefly after. Applies at once."},
+     "SKIP (recommended): saves ~1-1.5 ms GPU under FSR4.\nAuto-safe on Focus/effects; brief ghost if turned off."},
     {"↻", "Keep after restart", 2, {"OFF", "ON"},
      "ON: upscaling picks return at launch without manual\nswitching."},
     {"◈", "Texture detail", 2, {"OFF", "AUTO"},
@@ -1434,9 +1434,9 @@ static void md_render(uint16_t *cv, const md_view &v)
 #define MS_TY0 0u
 
 /* ---- FloridaPerf Stats overlay (4K HUD: aligned under GTA VI top-left status bars) ---- */
-#define SO_W 640
+#define SO_W 768
 #define SO_H 256
-#define SO_TX0 1u /* x = 128 px */
+#define SO_TX0 0u /* x = 0 px (card left at x = 64 px, aligned to GTA VI minimap left edge) */
 #define SO_TY0 2u /* y = 256 px, right beneath the top-left status meters */
 #define SO_TW (SO_W / 128u)
 #define SO_TH (SO_H / 128u)
@@ -1520,8 +1520,8 @@ static void md_render_stats_card(uint16_t *cv, const md_stats_view &v)
     g_md_cw = SO_W, g_md_ch = SO_H;
     memset(cv, 0, (size_t)SO_W * SO_H * 8u);
 
-    /* 1. compact rounded glass card: 588 x 228 px (x 16..604, y 14..242), aligned to GTA VI top-left status bars */
-    const float x0 = 16.f, y0 = 14.f, x1 = 604.f, y1 = 242.f;
+    /* 1. compact rounded glass card: 588 x 228 px (x 64..652, y 14..242), aligned to GTA VI minimap left edge (x = 64) */
+    const float x0 = 64.f, y0 = 14.f, x1 = 652.f, y1 = 242.f;
     const float cx = 0.5f * (x0 + x1), cy = 0.5f * (y0 + y1), hw = 0.5f * (x1 - x0), hh = 0.5f * (y1 - y0), rad = 16.f;
     const md_rgb BG = {14, 18, 26}, BORDER = {96, 112, 136};
     for (int y = 0; y < SO_H; y++)
@@ -1544,7 +1544,7 @@ static void md_render_stats_card(uint16_t *cv, const md_stats_view &v)
         }
     }
 
-    const float L = 38.f, R = 582.f, RCOL = 308.f;
+    const float L = 86.f, R = 630.f, RCOL = 356.f;
     const md_rgb CYAN = {74, 218, 245}, GREEN = {86, 236, 98}, AMBER = {248, 168, 56};
     const md_rgb ORANGE = {248, 152, 56}, PURPLE = {208, 116, 246}, GOLD = {246, 206, 62};
     const md_rgb VAL = {232, 236, 242}, MUTED = {164, 174, 190};
