@@ -562,6 +562,9 @@ static struct
 static int g_f4q_sh_pok = -1; /* the render thread's: the previous range plain (1) / odd (0) / none yet (-1) */
 static uint32_t g_f4q_sh_pnd = 0, g_f4q_sh_pwords = 0;
 static bool g_f4q_sh_heldrun = false; /* a block was held since the last one went in */
+static uint32_t g_f4q_sh_ok_run = 0;
+static bool g_f4q_sh_latched = false;
+static const uint32_t F4Q_SHAPE_BACK_FRAMES = 30u;
 static void f4q_shape_note(bool ok, uint64_t call)
 {
     const f4_taa_rec &r = g_f4_walk;
@@ -780,12 +783,32 @@ static void f4_apply_after(uint64_t a, uint64_t b, bool inputs_ok, bool cut)
      * pass the images the key names are not what it says any more (06/12: our block there made 64 KB tiles of garbage,
      * at RUN); the game's own picture in Focus was clean */
     bool shape_ok = true;
+    bool shape_use = true;
     if (here)
     {
         f4_taa_walk((const uint32_t *)(uintptr_t)g_f4_up0, (up - g_f4_up0) / 4u, &g_f4_walk);
         g_f4_walk.call = call;
         shape_ok = f4q_shape_ok(&g_f4_walk, K.lw, K.lh, K.ow, K.oh);
-        f4q_shape_note(shape_ok, call);
+        if (!shape_ok)
+        {
+            g_f4q_sh_ok_run = 0;
+            if (!g_f4q_sh_latched)
+            {
+                g_f4q_sh_latched = true;
+                __atomic_add_fetch(&g_mv_cuts, 1u, __ATOMIC_RELAXED);
+            }
+        }
+        else if (g_f4q_sh_latched)
+        {
+            if (++g_f4q_sh_ok_run >= F4Q_SHAPE_BACK_FRAMES)
+            {
+                g_f4q_sh_latched = false;
+                g_f4q_sh_ok_run = 0;
+                __atomic_add_fetch(&g_mv_cuts, 1u, __ATOMIC_RELAXED);
+            }
+        }
+        shape_use = shape_ok && !g_f4q_sh_latched;
+        f4q_shape_note(shape_use, call);
         if (g_f4_cen_left != 0) /* as the game recorded it: before anything is patched */
         {
             if (g_f4_cen_left == F4_CEN_FRAMES) /* F4h: the first one's words, whole */
@@ -853,7 +876,7 @@ static void f4_apply_after(uint64_t a, uint64_t b, bool inputs_ok, bool cut)
             __atomic_store_n(&g_f4_layout, -1, __ATOMIC_RELEASE);
         }
     }
-    else if (!shape_ok && !__atomic_load_n(&g_f4q_focus_insert, __ATOMIC_ACQUIRE))
+    else if (!shape_use && !__atomic_load_n(&g_f4q_focus_insert, __ATOMIC_ACQUIRE))
     {
         /* F4q: not the plain shape - no block this frame, the game's TAA picture is shown (`done` stays false: the
          * block is MISSED). Nothing to reset: g_f4_last_call moves only when a block goes in, so the first block back
@@ -985,7 +1008,7 @@ static void f4_apply_after(uint64_t a, uint64_t b, bool inputs_ok, bool cut)
                  * every other packet (state, events, releases) stays as the game wrote it. Memory writes only.
                  * F4q: the plain shape only - in the game's Focus the third pass would be NOPed with the rest, and its
                  * image never written (the 06/12 second fault); an odd range is left as the game recorded it */
-                if (g_f4_walk.verdict == F4W_OK && shape_ok)
+                if (g_f4_walk.verdict == F4W_OK && shape_use)
                 {
                     uint32_t *const w0 = (uint32_t *)(uintptr_t)g_f4_up0;
                     for (uint32_t d = 0; d < g_f4_walk.ndisp; d++)

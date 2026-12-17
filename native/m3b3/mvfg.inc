@@ -1956,6 +1956,25 @@ static void fg_dispatch(VkCommandBuffer cmd, int pass, VkDescriptorSet set, cons
 /* the render size of the game's motion (the descriptor mv_snapshot took: 2560x1440, or lower with a lower render);
  * false outside 256x144 .. FG_RW x FG_RH (then nothing is snapshotted or generated: real frames). With PSSR kept
  * (mvview hooked PSSR's apply) it is 2560x1440 as before, whatever the descriptor says; a different one is logged. */
+static bool fsr3_render_size(const uint32_t words[3][8], uint32_t *w, uint32_t *h)
+{
+    mv_desc_size(words[0][1], words[0][2], w, h);
+    const bool ok = *w >= 256u && *w <= 3840u && *h >= 144u && *h <= 2160u;
+    if (*w != g_fg_rw || *h != g_fg_rh)
+    {
+        g_fg_size_changes++;
+        if (ok)
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "fsr3: render size %ux%u (motion x %.3f to 4K)\n", *w, *h,
+                 (double)FG_OW / *w);
+        else
+            flog("/data/ps5-framegen-logs/ps5-worker.txt",
+                 "fsr3: render size %ux%u is outside 256x144..3840x2160: real frames only\n", *w, *h);
+        g_fg_rw = *w;
+        g_fg_rh = *h;
+    }
+    return ok;
+}
+
 static bool fg_render_size(const uint32_t words[3][8], uint32_t *w, uint32_t *h)
 {
     mv_desc_size(words[0][1], words[0][2], w, h);
@@ -1972,11 +1991,19 @@ static bool fg_render_size(const uint32_t words[3][8], uint32_t *w, uint32_t *h)
         *w = FG_RW;
         *h = FG_RH;
     }
+    /* When Upscaler is OFF (native 2560x1440) on a 1920x1080 ring, PASS 0 downsamples and scales MVs into FG_RW x FG_RH. */
+    const uint32_t raw_w = *w, raw_h = *h;
+    const bool scaled = (*w > FG_RW || *h > FG_RH) && *w <= 3840u && *h <= 2160u;
+    if (scaled)
+        *w = FG_RW, *h = FG_RH;
     const bool ok = *w >= 256u && *w <= FG_RW && *h >= 144u && *h <= FG_RH;
     if (*w != g_fg_rw || *h != g_fg_rh)
     {
         g_fg_size_changes++;
-        if (ok)
+        if (scaled)
+            flog("/data/ps5-framegen-logs/ps5-worker.txt", "mvfg: render size %ux%u -> %ux%u ring (motion x %.3f to 4K)\n",
+                 raw_w, raw_h, *w, *h, (double)FG_OW / *w);
+        else if (ok)
             flog("/data/ps5-framegen-logs/ps5-worker.txt", "mvfg: render size %ux%u (motion x %.3f to 4K)\n", *w, *h, (double)FG_OW / *w);
         else
             flog("/data/ps5-framegen-logs/ps5-worker.txt", "mvfg: render size %ux%u is outside 256x144..%ux%u: real frames only\n", *w, *h,

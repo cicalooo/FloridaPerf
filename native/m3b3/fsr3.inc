@@ -1639,7 +1639,7 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         ps5vk_ps5_set_raw_view(g_mv_views[0], words[0]);
         ps5vk_ps5_set_raw_view(g_mv_views[1], words[1]);
         uint32_t rw = 0, rh = 0;
-        if (!fg_render_size(words, &rw, &rh)) /* mvfg.inc: outside 256x144..2560x1440 -> real frames */
+        if (!fsr3_render_size(words, &rw, &rh)) /* live 256x144..3840x2160 (supports native 1440p with Upscaler OFF) */
         {
             g_fsr3_last_seq = ~0ull;
             return false;
@@ -1734,6 +1734,7 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
          * noearlysnap) pass 11 reads the live images as before. */
         const VkDescriptorSet snap_set = x4 ? g_fsr3_set_mv_prep_snap_x4[next_slot] : g_fsr3_set_mv_prep_snap[next_slot];
         const bool from_snap = g_fsr3_snap_ok && snap_set != VK_NULL_HANDLE && es_early(seq) &&
+                               rw <= FG_RW && rh <= FG_RH &&
                                g_fg_slot_seq[next_slot] == seq + 1ull && g_fg_slot_w[next_slot] != 0u &&
                                g_fg_slot_h[next_slot] != 0u;
         /* F5d: three generated frames - passes 24 / 21, which clear the third slot and level 1 as well */

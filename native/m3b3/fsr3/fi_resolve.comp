@@ -702,10 +702,18 @@ void main()
 #endif
     float du = max3(abs(pxA0.rgb - pxB0.rgb));
 
-    // Only early-out when motion itself is genuinely near-zero or non-finite.
-    if (any(isnan(mGame)) || any(isinf(mGame)) || m2 > mv_cap2() || (m2 < 0.06 && du < 5.0))
+    // Early-out for invalid/extreme motion, and smoothly interpolate near-stationary light shimmer instead of warping/snapping
+    if (any(isnan(mGame)) || any(isinf(mGame)) || m2 > mv_cap2())
     {
         vec4 still = t < 0.5 ? rawA0 : rawB0;
+        imageStore(outImg, o, dbg_on() ? dbg_px(still, 0) : still);
+        return;
+    }
+    if (m2 < 0.25)
+    {
+        vec4 still = (du >= 5.0 && du < (is_10bit() ? 36.0 : 48.0))
+                         ? encode_px(mix(pxA0.rgb, pxB0.rgb, t), pxB0.a)
+                         : (t < 0.5 ? rawA0 : rawB0);
         imageStore(outImg, o, dbg_on() ? dbg_px(still, 0) : still);
         return;
     }
@@ -1003,6 +1011,33 @@ void main()
                 velRejA = true;
             }
         }
+        /* Reject car rear bumper & red taillight bloom contamination in Frame A when background/road at o moves fast */
+        if (fill_fix() && visA && !velRejA && !mvCorruptPrv && m2 > 64.0 && zP < 25.0 &&
+            dot(dmA0.xy, mRef) > 0.25 * r2)
+        {
+            for (int k = 0; k < 4; ++k)
+            {
+                const ivec2 dk = ivec2(k == 0 ? 2 : (k == 1 ? -2 : 0), k == 2 ? 2 : (k == 3 ? -2 : 0));
+                const vec4 dmN = texelFetch(dmPrev, clamp(ra + dk, ivec2(0), hiM), 0);
+                if (dot(dmN.xy, mRef) < 0.25 * r2 || to_z(dmN.z) <= zP * 0.92 - 0.08)
+                {
+                    visA = false;
+                    velRejA = true;
+                    break;
+                }
+            }
+            if (visA && r2 > 1.0)
+            {
+                const vec2 dirF = normalize(mRef);
+                for (int s = 0; s < 2; ++s)
+                {
+                    const ivec2 pF = clamp(ra + ivec2(round(dirF * (s == 0 ? 3.0 : 5.0))), ivec2(0), hiM);
+                    const vec4 dmF = texelFetch(dmPrev, pF, 0);
+                    if (dot(dmF.xy, mRef) < 0.25 * r2 || to_z(dmF.z) <= zP * 0.90 - 0.08)
+                        haloA = true;
+                }
+            }
+        }
         if (visA && zP > 1.2)
         {
             float nMaxA1 = max_cardinal_prev(ra, dmA.z, hiM);
@@ -1010,7 +1045,7 @@ void main()
                                    texelFetch(dmPrev, ivec2(max(ra.x - 2, 0), ra.y), 0).z),
                                max(texelFetch(dmPrev, ivec2(ra.x, min(ra.y + 2, hiM.y)), 0).z,
                                    texelFetch(dmPrev, ivec2(ra.x, max(ra.y - 2, 0)), 0).z));
-            haloA = (to_z(nMaxA1) <= zP * 0.90 - 0.08) || (to_z(nMaxA2) <= zP * 0.85 - 0.10);
+            haloA = haloA || (to_z(nMaxA1) <= zP * 0.90 - 0.08) || (to_z(nMaxA2) <= zP * 0.85 - 0.10);
         }
     }
 
@@ -1031,10 +1066,19 @@ void main()
             visB = false;
             mvRejB = true;
         }
-        if (fill_fix() && visB && m2 > 16.0 && length(dmB.xy - mGame) > min(0.20 * sqrt(m2) + 5.0, 22.0))
+        /* Tolerate co-directional perspective acceleration on near fast asphalt in B before rejecting visB */
+        if (fill_fix() && visB && m2 > 16.0)
         {
-            visB = false;
-            mvRejB = true;
+            float mLen = sqrt(m2);
+            float dmBLen = length(dmB.xy);
+            bool sameDirB = dmBLen > 4.0 && dot(dmB.xy, mGame) > 0.75 * dmBLen * mLen &&
+                            dmBLen >= 0.60 * mLen && dmBLen <= 1.65 * mLen;
+            float limB = sameDirB ? max(0.40 * mLen + 8.0, 28.0) : min(0.20 * mLen + 5.0, 22.0);
+            if (length(dmB.xy - mGame) > limB)
+            {
+                visB = false;
+                mvRejB = true;
+            }
         }
         if (visB && zP > 1.2)
         {
@@ -1054,7 +1098,7 @@ void main()
         if (haloA && !haloB) visA = false;
         else if (haloB && !haloA) visB = false;
     }
-    else if (visA && haloA && !inB)
+    else if (visA && haloA && (!inB || (m2 > 64.0 && zP < 25.0)))
     {
         visA = false;
     }
@@ -1106,6 +1150,11 @@ void main()
      * screen) and the pixel is held - the choice between the blend and the nearer frame went pixel by pixel on du over
      * asphalt, a speckle of sharp and doubled road that flickered. While moving, always the nearer real frame. */
     vec3 holdCol = (du < 10.0 && (!car_road() || m2 < 16.0)) ? u0 : near0;
+
+    float maxA = max3(cA), maxB = max3(cB), maxU = max3(u0);
+    float maxWarp = (visA && visB) ? max(maxA, maxB) : (visA ? maxA : (visB ? maxB : maxU));
+    bool hdrLight = is_10bit() && (max(maxWarp, max(max3(pxA0.rgb), max3(pxB0.rgb))) > 145.0);
+    bool brightLift = maxWarp > maxU + (is_10bit() ? 18.0 : 32.0);
 
     bool sameSurfO = same_surface_z(zA0, zB0, zP);
 
@@ -1185,8 +1234,8 @@ void main()
      * B (r18) - the road's motion carried onto the car's shadow, which is not in the motion vectors. Such a pixel is
      * held: A and B at its own place, crossfaded by t (MOTION's path with 10-bit buffers). */
     bool tHeld = false;
-    if (shadow_hold() && !hudBoth && !panelA && !panelB && sameSurfO && (visA || visB) && m2 > 4.0 &&
-        du < (is_10bit() ? 14.0 : 24.0))
+    if (shadow_hold() && !hdrLight && !brightLift && !hudBoth && !panelA && !panelB && sameSurfO && (visA || visB) &&
+        m2 > 4.0 && du < (is_10bit() ? 14.0 : 24.0))
     {
         float tol = min(71.0, max(25.0, 0.75 * du));
         float err;
@@ -1205,10 +1254,13 @@ void main()
 
     float wallStill = is_10bit() ? 10.0 : 16.0;
     float ghostJump = is_10bit() ? 18.0 : 28.0;
-    if (visB && !visA && haloB && du < wallStill && max3(abs(cB - u0)) > ghostJump)
-        visB = false;
-    else if (visA && !visB && haloA && du < wallStill && max3(abs(cA - u0)) > ghostJump)
-        visA = false;
+    if (!hdrLight && !brightLift)
+    {
+        if (visB && !visA && haloB && du < wallStill && max3(abs(cB - u0)) > ghostJump)
+            visB = false;
+        else if (visA && !visB && haloA && du < wallStill && max3(abs(cA - u0)) > ghostJump)
+            visA = false;
+    }
 
     float blendThr = is_10bit() ? 11.0 : 22.0;
     float snapThr  = is_10bit() ? 24.0 : 48.0;
@@ -1240,7 +1292,7 @@ void main()
          * under that light - it alone, moving with the road (debug view: lime). */
         const vec3 Y = luma_w();
         float lU = dot(u0, Y), eA = abs(dot(cA, Y) - lU), eB = abs(dot(cB, Y) - lU);
-        if (shadow_edge() && sameSurfO && du < 24.0 && dw > 20.0 && max(eA, eB) > 20.0 &&
+        if (shadow_edge() && !hdrLight && !brightLift && sameSurfO && du < 24.0 && dw > 20.0 && max(eA, eB) > 20.0 &&
             min(eA, eB) < 0.4 * max(eA, eB))
         {
             outRgb = eA < eB ? cA : cB;
@@ -1253,7 +1305,7 @@ void main()
         }
         // Screen-stationary lighting/shadow over continuous surface ONLY (sameSurfO == true!):
         // Never fires on foreground poles or tree branches crossing uniform sky (where sameSurfO == false)!
-        else if (sameSurfO && du < 24.0 &&
+        else if (!hdrLight && !brightLift && sameSurfO && du < 24.0 &&
                  ((zP < 20.0 && m2 > 16.0 && du < 0.40 * dw) || (du < 0.25 * dw && dw > 48.0)))
         {
             float dAu = max3(abs(cA - u0));
@@ -1281,7 +1333,7 @@ void main()
             // only fuse OF when the surface is depth-continuous at o, qAof, and qBof (or pure sky > 500 m).
             float zSpread0 = max(to_z(dmA0.w), to_z(dmB0.w));
             bool silhouette0 = (zP < 400.0) && (zSpread0 > zP * 1.30 + 1.5);
-            if ((pc.flags & 256u) == 0u && !silhouette0 && m2 < 900.0 && dw > blendThr + 6.0 && zP > 10.0)
+            if ((pc.flags & 256u) == 0u && !hdrLight && !silhouette0 && m2 < 900.0 && dw > blendThr + 6.0 && zP > 10.0)
             {
                 vec2 mOF = textureLod(ofField, clamp(c * invFsz, vec2(0.002), vec2(0.998)), 0.0).xy * 8.0;
                 if (dot(mOF, mOF) > 1.0 && length(mOF - mGame) > 3.0 &&
@@ -1323,7 +1375,11 @@ void main()
             {
                 // Smooth confidence ramp from linear interpolation (dw <= blendThr) to nearer-frame snap (dw >= snapThr):
                 // prevents harsh 40 Hz strobing on backlit foliage/horizon shimmer while keeping lights/markers ghost-free!
-                float k = clamp((dw - blendThr) * (1.0 / (snapThr - blendThr)), 0.0, 1.0);
+                float bT = hdrLight ? 26.0 : blendThr;
+                float sT = hdrLight ? 60.0 : snapThr;
+                float k = clamp((dw - bT) * (1.0 / (sT - bT)), 0.0, 1.0);
+                if (hdrLight && min(maxA, maxB) > 130.0)
+                    k = min(k, 0.65);
                 float wB = mix(t, (t < 0.5) ? 0.0 : 1.0, k);
                 outRgb = mix(cA, cB, wB);
                 dbg = 5;
@@ -1338,7 +1394,7 @@ void main()
          * whose tree shadows move with the road: a lighter band with a hard top edge that flickered. The warp re-lit
          * instead of the real frames. */
         float exitW = car_road() ? 1.0 - smoothstep(600.0, 900.0, abs(float(o.x) - 0.5 * float(pc.w))) : 1.0;
-        if ((inB || (o.y > int(pc.h) - 360 && zP < 12.0 && exitW > 0.0)) &&
+        if (!hdrLight && !brightLift && (inB || (o.y > int(pc.h) - 360 && zP < 12.0 && exitW > 0.0)) &&
             zP < 24.0 && m2 > 16.0 && du < 24.0 && dAu > 22.0 && du < 0.40 * dAu && sameSurfO)
         {
             if (shadow_move())
@@ -1355,7 +1411,8 @@ void main()
     else if (visB)
     {
         float dBu = max3(abs(cB - u0));
-        if (inA && zP < 24.0 && m2 > 16.0 && du < 24.0 && dBu > 18.0 && du < 0.45 * dBu && sameSurfO)
+        if (!hdrLight && !brightLift && inA && zP < 24.0 && m2 > 16.0 && du < 24.0 && dBu > 18.0 &&
+            du < 0.45 * dBu && sameSurfO)
         {
             if (shadow_move())
                 outRgb = cB, shSrc = 1;
@@ -1374,7 +1431,8 @@ void main()
         {
             float zB = to_z(texelFetch(dmCurr, to_m720(qB, hiM), 0).z);
             float dBu = max3(abs(cB - u0));
-            bool shadowHold = inA && zP < 24.0 && m2 > 16.0 && du < 24.0 && dBu > 18.0 && du < 0.45 * dBu && sameSurfO;
+            bool shadowHold = !hdrLight && !brightLift && inA && zP < 24.0 && m2 > 16.0 && du < 24.0 &&
+                              dBu > 18.0 && du < 0.45 * dBu && sameSurfO;
             bool okB = !mvRejB && !haloB && ((zB > zP * 0.90 - 0.1) || (zP > 150.0 && zB > 150.0));
             outRgb = ((!shadowHold || car_road()) && okB) ? cB : holdCol;
             if (car_road() && okB && shadowHold)
@@ -1402,23 +1460,19 @@ void main()
         }
     }
 
-    /* TEST 5S (PR #145, car_road()): the one-warp bands along the bottom and sides at speed (debug: A only, B only)
-     * dragged the car's own shadow with the road - a dark bar beside / under the car, a lighter slab where the shadow
-     * left. Re-lit too, near the camera and while moving - not 5R's exit band (exitX holes), which matches its own
-     * brightness below. car_relight(): the blend around the car (the rear wing's shadow beside the car moves with the
-     * car, the road under it with the world: shown twice, half dark), only in a car and only where the blend's
-     * brightness differs from the real frames' at o. Every re-light only as far as the lighting at o is screen-still
-     * (lit_still): shadows that move with the road are never re-lit from the real frames. */
-    if (car_road() && shadeW < 0.0 && (dbg == 6 || dbg == 8) && m2 > 16.0 && zP < 30.0 && !(exitX && hole))
-        shadeW = dbg == 6 ? 0.0 : 1.0;
-    if (car_relight() && shadeW < 0.0 && dbg == 2 && m2 > 4.0 && zP < 30.0 && o.y > int(pc.h) * 2 / 5 &&
-        abs(o.x - int(pc.w) / 2) < 1200 && abs(dot(outRgb - u0, luma_w())) > 10.0 && in_car(hiM))
-        shadeW = t;
-    if (shadeW >= 0.0)
+    if (!hdrLight && !brightLift)
     {
-        float k = shadeK * lit_still(o, hiPx);
-        if (k > 0.0)
-            outRgb = mix(outRgb, shade_mix(outRgb, o, u0, t, shadeW, qA, qB, invFsz, hiPx), k);
+        if (car_road() && shadeW < 0.0 && (dbg == 6 || dbg == 8) && m2 > 16.0 && zP < 30.0 && !(exitX && hole))
+            shadeW = dbg == 6 ? 0.0 : 1.0;
+        if (car_relight() && shadeW < 0.0 && dbg == 2 && m2 > 4.0 && zP < 30.0 && o.y > int(pc.h) * 2 / 5 &&
+            abs(o.x - int(pc.w) / 2) < 1200 && abs(dot(outRgb - u0, luma_w())) > 10.0 && in_car(hiM))
+            shadeW = t;
+        if (shadeW >= 0.0)
+        {
+            float k = shadeK * lit_still(o, hiPx);
+            if (k > 0.0)
+                outRgb = mix(outRgb, shade_mix(outRgb, o, u0, t, shadeW, qA, qB, invFsz, hiPx), k);
+        }
     }
 
     /* TEST 5R (MOTION's TEST 5Q5 + 5Q3): the exit band's brightness matched and its seam feathered. The band is A's

@@ -866,7 +866,7 @@ static void menu_write_switches(void)
     const int mode = g_ival[IT_MODE];
     if (mode != MODE_OTHER)
     {
-        flag_set("f4-fg", mode != MODE_OFF);
+        flag_set("f4-fg", true); /* keep FG pool ready across restarts regardless of OFF mode or Upscaler state */
         flag_set("f4-x3", false);
         flag_set("f4-x4", false);
         flag_set("gens0", mode == MODE_OFF);
@@ -1194,7 +1194,7 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
     /* System UI / Create (Share) / Home menu intercepts pad input (bit 31 = SCE_PAD_BUTTON_INTERCEPTED). */
     if ((own & 0x80000000u) != 0u)
     {
-        __atomic_store_n(&g_sys_ui_until, now + NS_TO_TSC(1500000000ull), __ATOMIC_RELEASE);
+        __atomic_store_n(&g_sys_ui_until, now + NS_TO_TSC(300000000ull), __ATOMIC_RELEASE);
         if (!__atomic_exchange_n(&g_sys_ui_open, true, __ATOMIC_ACQ_REL))
             __atomic_add_fetch(&g_sys_ui_enters, 1u, __ATOMIC_RELAXED);
     }

@@ -182,15 +182,23 @@ void main()
     barrier();
     if (o.x < pc.rw && o.y < pc.rh)
     {
-        vec2 mv = texelFetch(motion_tex, ivec2(o), 0).xy;
+        const ivec2 srcSz = textureSize(motion_tex, 0);
+        const bool scale = (srcSz.x != int(pc.rw) || srcSz.y != int(pc.rh)) && srcSz.x > 0 && srcSz.y > 0;
+        const ivec2 q = scale ? min(ivec2((vec2(o) + 0.5) * vec2(srcSz) / vec2(pc.rw, pc.rh)), srcSz - 1) : ivec2(o);
+        vec2 mv = texelFetch(motion_tex, q, 0).xy;
         if (bad_float(mv.x) || bad_float(mv.y))
         {
             mv = NO_MOTION;
             atomicAdd(s_bad, 1u);
         }
-        else if (dot(mv, mv) > float(pc.rw) * float(pc.rw))
-            atomicAdd(s_long, 1u);
-        const float d = texelFetch(depth_tex, ivec2(o), 0).x;
+        else
+        {
+            if (dot(mv, mv) > float(srcSz.x) * float(srcSz.x))
+                atomicAdd(s_long, 1u);
+            if (scale && !(mv.x == -10000.0 && mv.y == -10000.0))
+                mv *= vec2(float(pc.rw) / float(srcSz.x), float(pc.rh) / float(srcSz.y));
+        }
+        const float d = texelFetch(depth_tex, q, 0).x;
         const uint slot = slot_of(pc.seq + 1u);
         snap.px[slot * RN + o.y * RW + o.x] = uvec2(packHalf2x16(mv), floatBitsToUint(d));
         if (o.x == 0u && o.y == 0u)

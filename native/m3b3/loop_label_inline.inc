@@ -2723,6 +2723,19 @@ static bool marker_reached(uint64_t seq)
     return (int32_t)(*g_chain_marker - (uint32_t)seq) >= 0;
 }
 
+/* System UI / Share / Home active: never drop the flip and never show generated/extra buffers 2..5;
+ * flip the game's own live display buffer (0/1) directly so Create/Home captures the live frame. */
+static void sys_ui_flip_game(const label_slot &f, uint64_t seq)
+{
+    if (flip_retry((int32_t)f.handle, (int32_t)f.buf, (int32_t)f.mode, (int64_t)f.arg, 4) == 0)
+    {
+        g_vo_flips++;
+        g_real_flips++;
+    }
+    present_copied_publish(seq);
+    __atomic_store_n(&g_present_done, seq, __ATOMIC_RELEASE);
+}
+
 static void present_frame_job(const frame_job &j)
 {
     uint32_t gens = 0;
@@ -2801,10 +2814,9 @@ static void present_frame_job(const frame_job &j)
     }
     /* this frame's chain is over (it ran, or it was missed): the worker may copy into the ring image it read */
     __atomic_store_n(&g_present_started, j.seq, __ATOMIC_RELEASE);
-    if (sys_ui_active() && !chain_ran)
+    if (sys_ui_active())
     {
-        present_copied_publish(j.seq);
-        __atomic_store_n(&g_present_done, j.seq, __ATOMIC_RELEASE);
+        sys_ui_flip_game(j.f, j.seq);
         return;
     }
     const void *real = j.frame;
@@ -2944,8 +2956,7 @@ static void direct_frame(const label_slot &f, uint64_t seq)
     __atomic_store_n(&g_present_started, seq, __ATOMIC_RELEASE);
     if (sys_ui_active())
     {
-        present_copied_publish(seq);
-        __atomic_store_n(&g_present_done, seq, __ATOMIC_RELEASE);
+        sys_ui_flip_game(f, seq);
         return;
     }
 #if G6_FSR4_F4
@@ -3665,7 +3676,7 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
                     const uint64_t w0 = tsc();
                     while (((int64_t)(__atomic_load_n(&g_worker_done, __ATOMIC_ACQUIRE) - prev) < 0 ||
                             (int64_t)(__atomic_load_n(&g_present_done, __ATOMIC_ACQUIRE) - prev) < 0) &&
-                           TSC_NS(w0, tsc()) < 20000000ull && !g_stopped)
+                           TSC_NS(w0, tsc()) < 80000000ull && !g_stopped)
                         usleep(200);
                     if (g_stopped)
                         return ((fn6)g_orig_setflip)(a, b, c, d, e, f);
