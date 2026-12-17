@@ -31,13 +31,28 @@
         }                                                                             \
     } while (0)
 
-static const uint32_t W4 = 3840, H4 = 2160, MW = 1280, MH = 720, MN = MW * MH;
+/* the vector field: 1280x720, or the FSR4 build's 960x540 (-DFSR3_MW=960 -DFSR3_MH=540, the shaders built to match) */
+#ifndef FSR3_MW
+#define FSR3_MW 1280
+#endif
+#ifndef FSR3_MH
+#define FSR3_MH 720
+#endif
+static const uint32_t W4 = 3840, H4 = 2160, MW = FSR3_MW, MH = FSR3_MH, MN = MW * MH;
 
 struct Push /* fsr3.inc fsr3_push */
 {
     uint32_t flags, level, num_levels, dir;
     float t;
     uint32_t w, h, seq, rw, rh;
+};
+
+struct FgPush /* mvfg.inc fg_push: the pyramid-up pass (mvfg.comp PASS 5) */
+{
+    uint32_t seq, ntimes;
+    float t0, t1, t;
+    uint32_t half_, hud_mask, stale, rw, rh;
+    float s, vib, con;
 };
 
 static VkDevice dev;
@@ -246,7 +261,7 @@ static Pass make_pass(const std::string &spv, std::vector<VkDescriptorType> type
     dci.bindingCount = (uint32_t)b.size();
     dci.pBindings = b.data();
     CK(vkCreateDescriptorSetLayout(dev, &dci, nullptr, &r.dsl));
-    VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(Push)};
+    VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(FgPush)}; /* the larger of the two */
     VkPipelineLayoutCreateInfo pci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     pci.setLayoutCount = 1;
     pci.pSetLayouts = &r.dsl;
@@ -310,7 +325,7 @@ static VkDescriptorSet make_set(Pass &ps, std::vector<Bind> bs)
     vkUpdateDescriptorSets(dev, (uint32_t)w.size(), w.data(), 0, nullptr);
     return s;
 }
-static void run(VkCommandBuffer cb, Pass &ps, VkDescriptorSet s, const Push &pc, uint32_t gx, uint32_t gy)
+template <class P> static void run(VkCommandBuffer cb, Pass &ps, VkDescriptorSet s, const P &pc, uint32_t gx, uint32_t gy)
 {
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, ps.p);
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, ps.pl, 0, 1, &s, 0, nullptr);
@@ -402,6 +417,8 @@ int main(int argc, char **argv)
     Pass prep = make_pass(spv + "/fi_mv_prep.spv", {SI, SI, ST, ST, ST, SB, SB});
     Pass skeys = make_pass(spv + "/fi_mv_scatter_keys.spv", {SI, SB});
     Pass swrite = make_pass(spv + "/fi_mv_scatter_write.spv", {SI, SB, ST, ST});
+    Pass down4 = make_pass(spv + "/fi_mv_down4.spv", {SI, ST, ST, ST, ST});
+    Pass up = make_pass(spv + "/mvfg5.spv", {ST, ST});
     Pass resolve = make_pass(spv + (hdr ? "/fi_resolve_sw.spv" : "/fi_resolve_hw.spv"), {CS, CS, CS, SI, SI, SI, SB, ST, SB});
 
     Img mvA = make_img(VK_FORMAT_R16G16_SFLOAT, rwA, rhA, 4), dpA = make_img(VK_FORMAT_R32_SFLOAT, rwA, rhA, 4);
@@ -409,6 +426,14 @@ int main(int argc, char **argv)
     Img dm[3] = {make_img(VK_FORMAT_R16G16B16A16_SFLOAT, MW, MH, 8), make_img(VK_FORMAT_R16G16B16A16_SFLOAT, MW, MH, 8),
                  make_img(VK_FORMAT_R16G16B16A16_SFLOAT, MW, MH, 8)};
     Img lvlA = make_img(VK_FORMAT_R16G16B16A16_SFLOAT, MW, MH, 8), lvlB = make_img(VK_FORMAT_R16G16B16A16_SFLOAT, MW, MH, 8);
+    /* the hole-fill pyramid above lvlA (fsr3.inc groups 4..13): lvl[1] = lvlA, each level half the one before, rounded up */
+    Img lvl[10] = {};
+    lvl[1] = lvlA;
+    for (int l = 2; l <= 9; l++)
+    {
+        lvl[l] = make_img(VK_FORMAT_R16G16B16A16_SFLOAT, (lvl[l - 1].w + 1) / 2, (lvl[l - 1].h + 1) / 2, 8);
+        to_general(lvl[l]);
+    }
     Img frA = make_img(VK_FORMAT_R8G8B8A8_UNORM, W4, H4, 4), frB = make_img(VK_FORMAT_R8G8B8A8_UNORM, W4, H4, 4);
     Img of = make_img(VK_FORMAT_R16G16_SFLOAT, 60, 34, 4);
     Img out = make_img(VK_FORMAT_R8G8B8A8_UNORM, W4, H4, 4);
@@ -420,6 +445,12 @@ int main(int argc, char **argv)
     upload(dpB, read_file(in + "/B.depth", (size_t)rwB * rhB * 4).data());
     upload(frA, read_file(in + "/A.words", (size_t)W4 * H4 * 4).data());
     upload(frB, read_file(in + "/B.words", (size_t)W4 * H4 * 4).data());
+    /* optional: the optical flow field (60x34 half2, B -> A, 270p px); clear flag 256 (flags-and-not 100) to use it */
+    if (FILE *of_f = fopen((in + "/of.half2").c_str(), "rb"))
+    {
+        fclose(of_f);
+        upload(of, read_file(in + "/of.half2", (size_t)60 * 34 * 4).data());
+    }
     Buf keys = make_buf((size_t)2 * MN * 4), tags = make_buf(256 * 4), masks = make_buf((size_t)8 << 20);
 
     const uint32_t a = (uint32_t)seqA, b = a + 1u;
@@ -427,6 +458,8 @@ int main(int argc, char **argv)
     VkDescriptorSet sPrepB = make_set(prep, {{&mvB}, {&dpB}, {&dm[b % 3]}, {&lvlA}, {&lvlB}, {nullptr, &keys}, {nullptr, &tags}});
     VkDescriptorSet sKeys = make_set(skeys, {{&dm[b % 3]}, {nullptr, &keys}});
     VkDescriptorSet sWrite = make_set(swrite, {{&dm[b % 3]}, {nullptr, &keys}, {&lvlA}, {&lvlB}});
+    VkDescriptorSet sDown0 = make_set(down4, {{&lvl[1]}, {&lvl[2]}, {&lvl[3]}, {&lvl[4]}, {&lvl[5]}});
+    VkDescriptorSet sDown1 = make_set(down4, {{&lvl[5]}, {&lvl[6]}, {&lvl[7]}, {&lvl[8]}, {&lvl[9]}});
     VkDescriptorSet sRes = make_set(resolve, {{&frA}, {&frB}, {&of}, {&lvlA}, {&dm[(b + 2) % 3]}, {&dm[b % 3]},
                                               {nullptr, &tags}, {&out}, {nullptr, &masks}});
 
@@ -448,6 +481,14 @@ int main(int argc, char **argv)
     pc.seq = b;
     run(cb, skeys, sKeys, pc, (MW + 7) / 8, (MH + 7) / 8);
     run(cb, swrite, sWrite, pc, (MW + 7) / 8, (MH + 7) / 8);
+    run(cb, down4, sDown0, pc, (lvl[2].w + 7) / 8, (lvl[2].h + 7) / 8);
+    run(cb, down4, sDown1, pc, (lvl[6].w + 7) / 8, (lvl[6].h + 7) / 8);
+    for (int l = 8; l >= 1; l--)
+    {
+        FgPush fp{};
+        fp.rw = lvl[l].w, fp.rh = lvl[l].h;
+        run(cb, up, make_set(up, {{&lvl[l]}, {&lvl[l + 1]}}), fp, (lvl[l].w + 7) / 8, (lvl[l].h + 7) / 8);
+    }
     pc.flags = (base | f_or) & ~f_not;
     pc.w = W4, pc.h = H4, pc.dir = 0; /* gen index */
     run(cb, resolve, sRes, pc, (W4 + 7) / 8, (H4 + 7) / 8);

@@ -1,0 +1,327 @@
+"""FSR3 generated frame against the truth, on synthetic scenes (no console, no capture).
+
+Each scene is rendered at three times - real frame A, real frame B, and the true picture half way - with exact motion
+vectors and depth, as the game gives them: the shadows are NOT in the motion vectors. replay.cpp runs the module's own
+passes (fi_mv_prep, scatter, fi_resolve) on A and B; the result is compared with the truth.
+
+  err    - mean |generated - truth| in the region (0..255 units)
+  repeat - of the region's pixels that truly differ from both real frames, the share that shows real frame A's or B's
+           pixel instead: the "repeated frame" artifact
+
+run_fi_quality_test.sh builds everything and runs it with --check (exit 1 over a limit).
+usage: fi_quality_test.py <replay-binary> <spv-dir>[,<spv-dir>...] <work-dir> [--check]
+"""
+import os
+import subprocess
+import sys
+
+import numpy as np
+
+W, H, RW, RH = 3840, 2160, 1920, 1080
+F = 1990.0            # focal length, 4K px
+HOR = 930.0           # the horizon's row
+CAM = 1.75            # camera height, m
+NEAR = 0.05
+FAR = 1e5
+# what the console sends by default (fsr3.inc): fill_fix, stilltext, shadow_edge, shadow_hold, car_relight, car_road
+FLAGS = 0x40000 | 0x8000 | 0x200000 | 0x8000000 | 0x10000000 | 0x20000000
+
+
+def noise(u, v, seed):
+    """value noise, one cell a unit"""
+    iu, iv = np.floor(u).astype(np.int64), np.floor(v).astype(np.int64)
+    fu, fv = (u - iu).astype(np.float32), (v - iv).astype(np.float32)
+    fu, fv = fu * fu * (3 - 2 * fu), fv * fv * (3 - 2 * fv)
+
+    def h(a, b):
+        x = (a * 73856093) ^ (b * 19349663) ^ (seed * 83492791)
+        x = (x ^ (x >> 13)) * 1274126177
+        return (((x ^ (x >> 16)) & 0xFFFF) / 65535.0).astype(np.float32)
+
+    return ((h(iu, iv) * (1 - fu) + h(iu + 1, iv) * fu) * (1 - fv) +
+            (h(iu, iv + 1) * (1 - fu) + h(iu + 1, iv + 1) * fu) * fv)
+
+
+def soft(x, lo, hi, w):
+    """1 inside lo..hi with edges w wide"""
+    return np.clip((x - lo) / w + 0.5, 0, 1) * np.clip((hi - x) / w + 0.5, 0, 1)
+
+
+class Scene:
+    """camz / cars: positions as functions of time. cars: car()'s dicts, z(t) ahead of the camera"""
+
+    def __init__(self, camz, cars, trees=True):
+        self.camz, self.cars, self.trees = camz, cars, trees
+
+    def render(self, t, w=W, h=H):
+        """rgb (h, w, 3) in 0..255, depth in m, owner (-1 sky, 0 ground, 1.. cars), shadow (0..1 car shadow)"""
+        k = W / w
+        x = ((np.arange(w, dtype=np.float32) + 0.5) * k - W / 2)[None, :].repeat(h, 0)
+        y = ((np.arange(h, dtype=np.float32) + 0.5) * k - HOR)[:, None].repeat(w, 1)
+        cz = self.camz(t)
+        ground = y > 4.0
+        z = np.where(ground, CAM * F / np.maximum(y, 4.0), FAR).astype(np.float32)
+        gx, gz = x * z / F, z + cz
+        foot = np.maximum(z / F * 1.5, z * z / (CAM * F) * 1.5)  # a pixel's size on the road
+        rgb = np.empty((h, w, 3), np.float32)
+        v = np.full((h, w), 98.0, np.float32)
+        for cell, amp, seed in ((0.06, 16.0, 1), (0.25, 14.0, 2), (1.1, 12.0, 3)):
+            a = amp * np.clip(cell / foot - 0.5, 0, 1)
+            v += a * (noise(gx / cell, gz / cell, seed) * 2 - 1)
+        lane = sum(soft(gx, c - 0.08, c + 0.08, np.maximum(foot, 0.02)) for c in (-1.8, 1.8)) * \
+            soft(np.mod(gz, 6.0), 1.0, 4.0, np.maximum(foot, 0.05))
+        v = v + lane * 45.0
+        if self.trees:
+            blot = np.clip((noise(gx / 1.7, gz / 1.7, 9) - 0.62) * 9.0, 0, 1) * np.clip(40.0 / z, 0, 1)
+            v = v - 26.0 * blot
+        shadow = np.zeros((h, w), np.float32)
+        for c in self.cars:
+            zc = c["z"](t)
+            s = soft(gx, c["x0"] - 0.35, c["x1"] + 0.45, 0.10) * soft(z, zc - 1.1, zc + 4.6, 0.12)
+            shadow = np.maximum(shadow, np.where(ground, s, 0))
+        v = v - 34.0 * shadow
+        sky = 120.0 + 25.0 * np.clip((HOR - (y + HOR)) / HOR, 0, 1)
+        v = np.where(ground, v, sky)
+        rgb[...] = v[..., None]
+        rgb[..., 2] += np.where(ground, 2.0, 8.0)
+        own = np.where(ground, 0, -1).astype(np.int32)
+        for i, c in sorted(enumerate(self.cars), key=lambda e: -e[1]["z"](t)):
+            zc = c["z"](t)
+            if zc < 1.0:
+                continue
+            u, q = x * zc / F, CAM - y * zc / F  # the rear's plane: metres across, metres above the road
+            m = (u > c["x0"]) & (u < c["x1"]) & (q > c["y0"]) & (q < c["y1"]) & (zc < z)
+            fx = (u - c["x0"]) / (c["x1"] - c["x0"])
+            body = c["col"] + 10.0 * (noise(u / 0.05, q / 0.05, 20 + i) * 2 - 1)
+            body = body + np.where((q > 0.95) & (np.abs(fx - 0.5) < 0.38), -28.0, 0.0)  # the window
+            body = body + np.where((q > 0.42) & (q < 0.56) & (np.abs(fx - 0.5) < 0.16), 55.0, 0.0)  # the plate
+            red = (q > 0.66) & (q < 0.84) & (np.abs(fx - 0.5) > 0.34)
+            for ch in range(3):
+                col = np.where(red, (168.0, 30.0, 26.0)[ch], body)
+                rgb[..., ch] = np.where(m, col, rgb[..., ch])
+            z = np.where(m, zc, z)
+            own = np.where(m, i + 1, own)
+            shadow = np.where(m, 0, shadow)
+        return np.clip(rgb, 0, 255), z, own, shadow
+
+    def motion(self, t, tprev):
+        """render-size motion (where each pixel was at tprev, minus where it is), in render px, and depth"""
+        _, z, own, _ = self.render(t, RW, RH)
+        k = W / RW
+        x = ((np.arange(RW, dtype=np.float32) + 0.5) * k - W / 2)[None, :]
+        y = ((np.arange(RH, dtype=np.float32) + 0.5) * k - HOR)[:, None]
+        dz = np.zeros((RH, RW), np.float32)
+        dz[:] = self.camz(t) - self.camz(tprev)  # the world: farther from the camera before
+        for i, c in enumerate(self.cars):
+            dz = np.where(own == i + 1, c["z"](tprev) - c["z"](t), dz)
+        s = np.where(own < 0, 1.0, z / (z + dz))
+        mv = np.stack([x * (s - 1), y * (s - 1)], -1) / k
+        d = np.where(z >= FAR, 0.0, NEAR / z)
+        return mv.astype(np.float16), d.astype(np.float32)
+
+
+class SunScene(Scene):
+    """the same drive in HDR sun: the lit road itself is brighter than many lights"""
+
+    def render(self, t, w=W, h=H):
+        rgb, z, own, shadow = super().render(t, w, h)
+        return np.clip(rgb * 1.55, 0, 255), z, own, shadow
+
+
+class NightScene(Scene):
+    """the same drive at night: street lamps and their glow (they move with the world), the own headlights' pool on the
+    road (it stays on the screen: not in the vectors), lit tail lights"""
+
+    def render(self, t, w=W, h=H):
+        rgb, z, own, shadow = super().render(t, w, h)
+        rgb = rgb * 0.42
+        k = W / w
+        x = ((np.arange(w, dtype=np.float32) + 0.5) * k - W / 2)[None, :]
+        y = ((np.arange(h, dtype=np.float32) + 0.5) * k - HOR)[:, None]
+        pool = np.exp(-((x / 900.0) ** 2) - ((y - 420.0) / 260.0) ** 2) * (own == 0)
+        rgb = rgb + (pool * 46.0)[..., None]
+        lit = np.zeros((h, w), np.float32)
+        cz = self.camz(t)
+        for i in range(int(cz // 22), int(cz // 22) + 8):
+            for sx in (-7.5, 7.5):
+                zl = i * 22.0 + 9.0 - cz
+                if zl < 3.0:
+                    continue
+                dx, dy = x - sx * F / zl, y + 4.2 * F / zl
+                r = 0.28 * F / zl
+                d = np.sqrt(dx * dx + dy * dy)
+                lamp = np.clip((r - d) / 2.0 + 0.5, 0, 1) * (zl < z)
+                for ch, c in enumerate((222.0, 205.0, 170.0)):
+                    rgb[..., ch] = rgb[..., ch] * (1 - lamp) + c * lamp
+                z = np.where(lamp > 0.5, zl, z)
+                own = np.where(lamp > 0.5, 0, own)
+                lit = np.maximum(lit, (d < r + 60.0).astype(np.float32))
+        for i, c in enumerate(self.cars):
+            if i:
+                rgb[..., 0] = np.where((own == i + 1) & (rgb[..., 0] > 1.6 * rgb[..., 1] + 10), 215.0, rgb[..., 0])
+        self.lit = lit > 0
+        return np.clip(rgb, 0, 255), z, own, shadow
+
+
+class StillScene(Scene):
+    """the camera stands; a shadow slides over the ground (sx(t) px): no motion in the vectors at all"""
+
+    def __init__(self, sx):
+        super().__init__(lambda t: 0.0, [])
+        self.sx = sx
+
+    def render(self, t, w=W, h=H):
+        rgb, z, own, _ = super().render(t, w, h)
+        k = W / w
+        x = ((np.arange(w, dtype=np.float32) + 0.5) * k)[None, :]
+        y = ((np.arange(h, dtype=np.float32) + 0.5) * k)[:, None]
+        s = soft(x, self.sx(t), self.sx(t) + 620.0, 14.0) * soft(y, 1030.0, 1120.0, 14.0)
+        return np.clip(rgb - (self.depth * s)[..., None], 0, 255), z, own, s
+
+    depth = 46.0
+
+
+def words10(rgb):
+    v = np.clip(rgb * 4.0 + 0.5, 0, 1023).astype(np.uint32)
+    return v[..., 0] | (v[..., 1] << 10) | (v[..., 2] << 20) | (3 << 30)
+
+
+def rgb10(w):
+    return np.stack([((w >> s) & 1023).astype(np.float32) / 4.0 for s in (0, 10, 20)], -1)
+
+
+def grow(m, r):
+    """a mask dilated by r px (box)"""
+    for ax in (0, 1):
+        c = np.cumsum(np.insert(m.astype(np.int32), 0, 0, axis=ax), axis=ax)
+        n = m.shape[ax]
+        hi, lo = np.minimum(np.arange(n) + r + 1, n), np.maximum(np.arange(n) - r, 0)
+        m = (np.take(c, hi, ax) - np.take(c, lo, ax)) > 0
+    return m
+
+
+def same3(a, b):
+    """the 3x3 pixels around all alike in both (one alike by chance is no copy)"""
+    n = np.abs(a - b).max(-1) >= 1.5
+    return ~grow(n, 1)
+
+
+def car(x0, x1, z, col, y0=0.22, y1=1.42):
+    return dict(x0=x0, x1=x1, y0=y0, y1=y1, z=z, col=col)
+
+
+def scenes():
+    """name -> (scene, frame interval before A, interval A -> B, optical flow field or None)"""
+    def drive(v, rel, cls=Scene):
+        own = car(-0.95, 0.95, lambda t: 4.6, 74.0)
+        lead = car(2.3, 4.2, lambda t: 13.0 - rel * t, 112.0)
+        onco = car(-4.6, -2.8, lambda t: 24.0 - (v + 18.0) * t, 92.0)
+        return cls(lambda t: 100.0 + v * t, [own, lead, onco])
+
+    out = {
+        "drive 40 fps steady": (drive(33.0, 6.0), 1 / 40, 1 / 40, None),
+        "drive base 55 -> 38": (drive(33.0, 6.0), 1 / 55, 1 / 38, None),
+        "drive base 38 -> 55": (drive(33.0, 6.0), 1 / 38, 1 / 55, None),
+        "slow 40 fps": (drive(11.0, 3.0), 1 / 40, 1 / 40, None),
+        "sun 40 fps": (drive(26.0, 5.0, SunScene), 1 / 40, 1 / 40, None),
+        "night 40 fps": (drive(26.0, 5.0, NightScene), 1 / 40, 1 / 40, None),
+    }
+    px = 64.0
+    of = np.zeros((34, 60, 2), np.float16)
+    of[14:19, 21:37, 0] = -px / 8.0  # the flow the pyramid finds on the sliding shadow: 270p px, B's place -> A's
+    out["still camera, moving shadow"] = (StillScene(lambda t: 1500.0 + px * 40.0 * t), 1 / 40, 1 / 40, of)
+    return out
+
+
+def render_inputs(d, sc, dtp, dt, of):
+    os.makedirs(d, exist_ok=True)
+    fr = {"A": 0.0, "B": dt}
+    pics = {}
+    for n, t in fr.items():
+        rgb, _, _, _ = sc.render(t)
+        w = words10(rgb)
+        pics[n] = rgb10(w)
+        w.astype(np.uint32).tofile(f"{d}/{n}.words")
+        mv, dep = sc.motion(t, t - (dtp if n == "A" else dt))
+        mv.tofile(f"{d}/{n}.mv")
+        dep.tofile(f"{d}/{n}.depth")
+    open(f"{d}/params.txt", "w").write(f"{RW} {RH} {RW} {RH} 7 1\n")
+    if os.path.exists(f"{d}/of.half2"):
+        os.remove(f"{d}/of.half2")
+    if of is not None:
+        of.astype(np.float16).tofile(f"{d}/of.half2")
+    truth, z, own, sh = sc.render(dt / 2)
+    return pics, rgb10(words10(truth)), z, own, sh
+
+
+def generate(replay, spv, d, of, extra=0, out="gen.raw"):
+    r = subprocess.run([replay, d, spv, f"{d}/{out}", f"{FLAGS | extra:x}", "100" if of is not None else "0"],
+                       capture_output=True, text=True)
+    if r.returncode:
+        sys.exit(r.stderr)
+    return np.fromfile(f"{d}/{out}", np.uint32).reshape(H, W)
+
+
+def regions(sc, own, sh, z):
+    """around the other cars' rears (their outline + 70 px, the car itself left out), the car shadows, the near road"""
+    cars = [i + 1 for i, c in enumerate(sc.cars)]
+    rest = own == 0
+    if not cars:
+        return {"shadow": grow(sh > 0.02, 40) & rest, "road": rest & (sh < 0.01)}
+    near = grow(np.isin(own, cars), 70) & rest
+    shd = grow((sh > 0.02) & (sh < 0.98), 24) & rest
+    out = {"rear": near, "shadow": shd, "road": rest & ~near & ~shd & (z < 60)}
+    if isinstance(sc, NightScene):
+        out["lights"] = sc.lit
+    return out
+
+
+def measure(pics, truth, gen, regs):
+    g = rgb10(gen)
+    e = np.abs(g - truth).max(-1)
+    res = {}
+    da, db = (np.abs(truth - pics[k]).max(-1) for k in "AB")
+    moved = (da > 14) & (db > 14)
+    rep = moved & (same3(g, pics["A"]) | same3(g, pics["B"]))
+    for n, m in regs.items():
+        res[n] = (float(e[m].mean()), float(rep[m].sum() / max(1, moved[m].sum())) * 100.0)
+    return res
+
+
+def main():
+    replay, spv_dirs, work = sys.argv[1], sys.argv[2].split(","), sys.argv[3]
+    check = "--check" in sys.argv
+    fail = 0
+    for name, (sc, dtp, dt, of) in scenes().items():
+        d = os.path.join(work, name.replace(" ", "_").replace(",", "").replace(">", ""))
+        pics, truth, z, own, sh = render_inputs(d, sc, dtp, dt, of)
+        regs = regions(sc, own, sh, z)
+        print(name)
+        for spv in spv_dirs:
+            m = measure(pics, truth, generate(replay, spv, d, of), regs)
+            print(f"  {os.path.basename(spv):10s} " +
+                  "  ".join(f"{k}: err {v[0]:5.2f} repeat {v[1]:5.1f}%" for k, v in m.items()), flush=True)
+            if check:
+                for k, v in m.items():
+                    lim = LIMITS[name][k]
+                    if v[0] > lim[0] or v[1] > lim[1]:
+                        fail += 1
+                        print(f"  FAIL {k}: err {v[0]:.2f} (limit {lim[0]}), repeat {v[1]:.1f}% (limit {lim[1]})")
+    if check:
+        print("FAILED" if fail else "OK")
+    sys.exit(1 if fail else 0)
+
+
+# scene -> region -> (err, repeat %): the resolve of 2026-12-18 plus a margin. 1f10130's fails 11 of them.
+LIMITS = {
+    "drive 40 fps steady": {"rear": (3.7, 4.8), "shadow": (7.8, 6.5), "road": (5.6, 4.0)},
+    "drive base 55 -> 38": {"rear": (3.7, 5.4), "shadow": (8.2, 6.5), "road": (6.0, 4.0)},
+    "drive base 38 -> 55": {"rear": (2.9, 5.0), "shadow": (6.0, 8.7), "road": (3.5, 4.2)},
+    "slow 40 fps": {"rear": (1.6, 2.9), "shadow": (4.4, 8.7), "road": (1.5, 6.6)},
+    "sun 40 fps": {"rear": (4.6, 2.0), "shadow": (11.3, 2.7), "road": (6.3, 1.9)},
+    "night 40 fps": {"rear": (1.7, 32.0), "shadow": (3.7, 1.0), "road": (1.9, 5.2), "lights": (0.3, 4.4)},
+    "still camera, moving shadow": {"shadow": (0.7, 2.0), "road": (0.1, 1.0)},
+}
+
+if __name__ == "__main__":
+    main()

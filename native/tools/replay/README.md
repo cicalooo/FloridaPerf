@@ -9,7 +9,8 @@ the same push constants as an active block in `fsr3.inc`:
 
 1. `fi_mv_prep` for frame A, then for frame B (motion and depth → the 720p dual-depth images)
 2. `fi_mv_scatter_keys` and `fi_mv_scatter_write` (B's vectors projected forward to t)
-3. `fi_resolve` (the 4K generated frame)
+3. `fi_mv_down4` and MOTION's pyramid-up pass (`mvfg.comp` PASS 5): the hole fill
+4. `fi_resolve` (the 4K generated frame)
 
 The shaders run on Mesa's CPU Vulkan driver (lavapipe) in Docker. No GPU is needed.
 
@@ -22,6 +23,17 @@ The shaders run on Mesa's CPU Vulkan driver (lavapipe) in Docker. No GPU is need
 | 2 generated frames (30→90/120) | One pair, one t | Only gens 1 is replayed |
 
 Everything else is the console's shader, compiled from the live source by the same glslang flags.
+
+## The quality test (no console, no capture)
+
+```
+bash native/tools/replay/run_fi_quality_test.sh
+```
+
+It renders synthetic scenes with a known middle frame (driving at a steady and at a changing frame rate, HDR sun, night
+lights, a shadow sliding over still ground), runs the same passes on them and checks two numbers for each region (car
+rears, shadows, road, lights): the error against the true frame, and the share of moving pixels that repeat a real frame.
+Run it after every shader change. The limits are in `fi_quality_test.py`; numbers do not replace a look on the console.
 
 ## One-time setup
 
@@ -108,7 +120,8 @@ of them does it go to the console (`gen_fsr3_spv_h.sh`, payload build, test).
 |---|---|
 | `replay.py` | Capture, fetch, prepare, build, run, PNGs, branch statistics |
 | `replay.cpp` | The headless Vulkan host: images, descriptor sets and push constants as `fsr3.inc` has them |
-| `build.sh` | Run in the image: compiles the 4 passes (resolve twice) and the host into `build/` (gitignored) |
+| `fi_quality_test.py`, `run_fi_quality_test.sh` | The quality test on synthetic scenes |
+| `build.sh` | Run in the image: compiles the passes (resolve twice) and the host into `build/` (gitignored) |
 | `Dockerfile` | `ps5-mvfg-replay` = `ps5-mvfg-build:ubuntu24` + lavapipe |
 
 ## Checking the replay against the console

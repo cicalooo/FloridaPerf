@@ -37,6 +37,7 @@ const float MAX_EZ = 17.0;
 const uint STALE = 0x80000000u;
 const uint CUT   = 0x40000000u;
 const uint MVC_TAG = 224u; // 224..226: 3-slot MV-corruption counters (fi_resolve.comp; 24..26 are UI motion's on main)
+const uint MVS_TAG = 232u; // 232..234: 3-slot sums of the motion's length, 4K px (fi_resolve.comp ivlR)
 
 layout(push_constant) uniform PC
 {
@@ -92,7 +93,7 @@ layout(set = 0, binding = 7, rgba16f) uniform writeonly image2D lvl1c;  // 1280x
  * counted, in tags.tag[11] (shared with MOTION: one generator runs at a time; tags 12..14 are this pass's frame
  * tags, below) */
 const vec2 NO_MOTION = vec2(-10000.0);
-shared uint s_bad, s_long;
+shared uint s_bad, s_long, s_len;
 bool bad_float(float x) { return (floatBitsToUint(x) & 0x7f800000u) == 0x7f800000u; }
 
 float depth_to_nearness(float d)
@@ -110,6 +111,7 @@ void main()
     {
         s_bad = 0u;
         s_long = 0u;
+        s_len = 0u;
     }
     barrier();
     if (o.x < MW && o.y < MH)
@@ -119,6 +121,8 @@ void main()
         atomicAdd(tags.tag[10], s_bad);
     if (gl_LocalInvocationIndex == 0u && s_long != 0u)
         atomicAdd(tags.tag[11], s_long);
+    if (gl_LocalInvocationIndex == 0u && s_len != 0u)
+        atomicAdd(tags.tag[MVS_TAG + (pc.seq + 1u) % 3u], s_len);
 }
 
 void prep(uvec2 o)
@@ -185,6 +189,7 @@ void prep(uvec2 o)
         mv4k = vec2(0.0);
     }
     imageStore(dmOut, ivec2(o), vec4(mv4k, bestNear, worstNear));
+    atomicAdd(s_len, uint(min(length(mv4k), 2000.0) + 0.5)); /* 1280 x 720 x 2000 fits 32 bits */
 
     uint nextSeq = pc.seq + 1u;
     uint nextSlot = nextSeq % 3u;
@@ -228,5 +233,6 @@ void prep(uvec2 o)
             mark = ((pc.flags & 1024u) != 0u) ? CUT : STALE;
         tags.tag[12u + nextSlot] = nextSeq | mark;
         tags.tag[MVC_TAG + clearSlot] = 0u;
+        tags.tag[MVS_TAG + clearSlot] = 0u;
     }
 }
