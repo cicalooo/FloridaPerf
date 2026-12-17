@@ -1,6 +1,6 @@
 #!/bin/bash
 # Host check of the quality shader set (quality_ids_test.cpp) against the staged /tmp/lsfg-src.
-# Stage first: G6_MULTIGEN=1 G6_INLINE=1 G6_LSFG_QUALITY=1 bash ../setup.sh
+# Stage first: G6_NO_LSFG=0 G6_LSFG_QUALITY=1 bash ../setup.sh
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 grep -q "the game quality" /tmp/lsfg-src/lossless_dll.h || { echo "stage with G6_LSFG_QUALITY=1 first"; exit 1; }

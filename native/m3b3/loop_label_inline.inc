@@ -1,6 +1,5 @@
-/* loop_label_inline.inc (from loop_label_multi_3thread.inc) - the frame loop with 1 or 2 generated frames per real frame (2026-11-28, "40->120").
- * Staged as /tmp/loop_label.inc by setup.sh when G6_MULTIGEN=1; loop_label_paced.inc (item 15, the proven
- * 30->60 loop) stays the default. Same design as the paced loop (HANDOFF items 11-15), generalised:
+/* loop_label_inline.inc - the frame loop with 1 or 2 generated frames per real frame (2026-11-28, "40->120").
+ * Staged as /tmp/loop_label.inc by setup.sh (HANDOFF items 11-15, 41, 42):
  *  - before arming, module_start times the display's vblank on the game's handle (measure_refresh):
  *    ~120 Hz -> 2 generated per real (t = 1/3, 2/3) at a 40 fps base; ~60 Hz -> 1 (t = 1/2) at 30 fps.
  *    The hook's limiter period is (gens + 1) vblanks, so each real frame and each generated one is on

@@ -5,7 +5,7 @@ set -euo pipefail
 TC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; REPO="$TC/.."; M3="$REPO/native/m3b3"
 (
   . "$TC/env.sh"
-  export G6_NO_LSFG=1 G6_MULTIGEN=1 G6_INLINE=1 G6_MVFG=1
+  export G6_NO_LSFG=1 G6_MVFG=1
   if [ "${G6_FSR4_F4:-}" != 0 ] && { [ -f "$M3/fsr4/fsr4_f4_data.h" ] || [ -n "${RUN14:-}" ] || [ "${G6_FSR4_F4:-0}" = 1 ]; }; then
     export G6_FSR4_F4=1 G6_FSR4_FG=1
   else

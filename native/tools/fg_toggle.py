@@ -1,5 +1,5 @@
 """Turn the game's frame generation on or off while the game runs, or show its state.
-The module (native/m3b3, loop_label.inc) checks for the directory /data/ps5-fg-off twice a second:
+The module (native/m3b3, loop_label_inline.inc) checks for the directory /data/ps5-fg-off twice a second:
 present = off (the game flips its own frames again, 30 fps), absent = on (real + generated, 60).
 FTP can create and remove directories on the Pro's server (STOR is refused there).
 

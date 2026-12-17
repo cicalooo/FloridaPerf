@@ -10,10 +10,10 @@ The chain already supports up to 3 generations per frame (lsfg_common.h LSFG_MAX
     (t = 1/3, 2/3), so the module can switch between 30->60 and 40->120 at run time;
   - Record(cmd, gens, target) (Record(cmd) = (cmd, 1, 0), Record(cmd, gens) = (cmd, gens, 0)) and
     OutputImage/OutputMapped(g, target). The module's pipeline writes set (n & 1) for frame n while it
-    presents frame n-1 from the other set (loop_label_multi.inc).
+    presents frame n-1 from the other set (loop_label_inline.inc).
 
-Run AFTER patch_lsfg_host.py and patch_lsfg_output_tiled.py on the /tmp work copy (setup.sh does, when
-G6_MULTIGEN=1). Anchors must match exactly once.
+Run AFTER patch_lsfg_host.py and patch_lsfg_output_tiled.py on the /tmp work copy (setup.sh does).
+Anchors must match exactly once.
 """
 import sys
 

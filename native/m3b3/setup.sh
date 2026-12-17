@@ -31,46 +31,21 @@ python3 "$M3/patch_lsfg_host.py"
 if [ "${G6_OUTPUT_LINEAR:-0}" != 1 ]; then
   python3 "$M3/patch_lsfg_output_tiled.py"
 fi
-# 2b3. zero-copy (G6_ZEROCOPY=1 only, NOT validated: its one in-game send crashed the console on
-#      2026-11-28): frame + output images can live in our display buffers (the module binds them).
-#      Default (0): item 15's display-paced copying build, the one that ran 15 minutes clean.
-G6_ZEROCOPY=${G6_ZEROCOPY:-0}
-if [ "$G6_ZEROCOPY" = 1 ]; then
-  python3 "$M3/patch_lsfg_zerocopy.py"
-fi
-# 2b4. 40->120 (G6_MULTIGEN=1): a second output image + Record(cmd, gens); the loop picks 1 or 2 generated
-#      frames per real frame from the display's measured refresh (loop_label_multi.inc)
-G6_MULTIGEN=${G6_MULTIGEN:-0}
-if [ "$G6_MULTIGEN" = 1 ] && [ "$G6_ZEROCOPY" = 1 ]; then
-  echo "setup.sh: G6_MULTIGEN and G6_ZEROCOPY are separate loops; pick one" >&2
-  exit 1
-fi
-if [ "$G6_MULTIGEN" = 1 ]; then
-  python3 "$M3/patch_lsfg_multigen.py"
-fi
-# 2b5. G6_RING3=1 (with G6_MULTIGEN=1): three LSFG input frames + the three-thread loop (loop_label_multi_3thread.inc).
-#      NOT the default: with ps5vk's single in-flight submission it was worse (87% real-only, HANDOFF item 41) - it
-#      only pays once two chains can be in flight (or the chain runs inside the game's own DCB).
-G6_RING3=${G6_RING3:-0}
-# 2b6. G6_INLINE=1 (with G6_MULTIGEN=1): the chain runs INSIDE THE GAME'S DCB (loop_label_inline.inc, the driver's
-#      ps5vk_ps5_build_inline, HANDOFF item 42); it needs the 3-frame ring too.
-G6_INLINE=${G6_INLINE:-0}
-if [ "$G6_MULTIGEN" = 1 ] && { [ "$G6_RING3" = 1 ] || [ "$G6_INLINE" = 1 ]; }; then
-  python3 "$M3/patch_lsfg_ring3.py"
-fi
-# 2b7. G6_MVVIEW=1 (with G6_INLINE=1): the motion-vector view (mvview.inc, HANDOFF item 45) - hooks the game's upscaler
+# 2b4. a second output image + Record(cmd, gens)
+python3 "$M3/patch_lsfg_multigen.py"
+# 2b6. the chain runs INSIDE THE GAME'S DCB (loop_label_inline.inc, the driver's ps5vk_ps5_build_inline, HANDOFF item
+#      42); it needs three LSFG input frames
+python3 "$M3/patch_lsfg_ring3.py"
+# 2b7. G6_MVVIEW=1: the motion-vector view (mvview.inc, HANDOFF item 45) - hooks the game's upscaler
 #      apply for its texture descriptors and, on /data/ps5-mv-capture, saves its motion/depth/luma read through them.
 #      Needs the driver with ps5vk_ps5_set_raw_view (patch_driver_ps5rawview.py).
 G6_MVVIEW=${G6_MVVIEW:-0}
 # 2b8. G6_MVFG=1: motion-vector frame generation (mvfg.inc, mvfg.comp -> mvfg_spv.h, HANDOFF item 51); it uses
 #      mvview's upscaler hook and raw views, so it turns G6_MVVIEW on; the backend gets Advance/FrameView/OutputView.
-G6_MVFG=${G6_MVFG:-0}
+#      On by default: the inline loop does not compile without it.
+G6_MVFG=${G6_MVFG:-1}
 if [ "$G6_MVFG" = 1 ]; then
   G6_MVVIEW=1
-fi
-if [ "$G6_MVVIEW" = 1 ] && { [ "$G6_MULTIGEN" != 1 ] || [ "$G6_INLINE" != 1 ]; }; then
-  echo "setup.sh: G6_MVVIEW / G6_MVFG need G6_MULTIGEN=1 G6_INLINE=1" >&2
-  exit 1
 fi
 if [ "$G6_MVFG" = 1 ]; then
   python3 "$M3/patch_lsfg_mvfg.py"
@@ -113,11 +88,9 @@ cp "$M3/dispatch_spv.h" /tmp/dispatch_spv.h
 cp "$M3/dispatch_img_spv.h" /tmp/dispatch_img_spv.h   # probes/c0-images (gen_img_spv_h.py)
 cp "$M3/golden_c0.h" /tmp/golden_c0.h                 # the golden c0 stage (gen_golden_h.py)
 cp "$M3/replica_spv.h" /tmp/replica_spv.h             # the mipmaps mini-replica (replica/gen_replica_spv_h.py)
-echo "#define G6_ZEROCOPY $G6_ZEROCOPY" > /tmp/g6_build_config.h
 # G6_BRINGUP_ONLY=1: module loads + brings up LSFG (76 pipelines) + marker, then returns WITHOUT arming
 # the frame loop - the 13.00 foundation test (run under m2inj-add0, which keeps the picture).
-echo "#define G6_BRINGUP_ONLY ${G6_BRINGUP_ONLY:-0}" >> /tmp/g6_build_config.h
-echo "#define G6_MULTIGEN $G6_MULTIGEN" >> /tmp/g6_build_config.h
+echo "#define G6_BRINGUP_ONLY ${G6_BRINGUP_ONLY:-0}" > /tmp/g6_build_config.h
 echo "#define G6_LSFG_QUALITY $G6_LSFG_QUALITY" >> /tmp/g6_build_config.h
 echo "#define G6_MVVIEW $G6_MVVIEW" >> /tmp/g6_build_config.h
 echo "#define G6_MVFG $G6_MVFG" >> /tmp/g6_build_config.h
@@ -250,19 +223,7 @@ cp "$M3/thunt.inc" /tmp/thunt.inc         # probe 12: the game's memory searched
 cp "$M3/mvcalib.inc" /tmp/mvcalib.inc     # its phase-1 calibration capture (included by mvview.inc)
 cp "$M3/uimocap.inc" /tmp/uimocap.inc     # the UI-motion capture (included by mvcalib.inc)
 cp "$M3/mvview_spv.h" /tmp/mvview_spv.h   # its shader (gen_mvview_spv_h.sh from mvview.comp)
-rm -f /tmp/do_frame_zc.inc
-if [ "$G6_ZEROCOPY" = 1 ]; then
-  cp "$M3/loop_label.inc" /tmp/loop_label.inc         # the label + present-thread frame loop, zero-copy
-  cp "$M3/do_frame_zc.inc" /tmp/do_frame_zc.inc       # its frame step (zero-copy + the copying fallback)
-elif [ "$G6_MULTIGEN" = 1 ] && [ "$G6_INLINE" = 1 ]; then
-  cp "$M3/loop_label_inline.inc" /tmp/loop_label.inc   # the chain inline in the game's DCB (item 42)
-elif [ "$G6_MULTIGEN" = 1 ] && [ "$G6_RING3" = 1 ]; then
-  cp "$M3/loop_label_multi_3thread.inc" /tmp/loop_label.inc   # experimental: worker + submit + present threads
-elif [ "$G6_MULTIGEN" = 1 ]; then
-  cp "$M3/loop_label_multi.inc" /tmp/loop_label.inc   # 40->120: 1 or 2 generated per real, pipelined
-else
-  cp "$M3/loop_label_paced.inc" /tmp/loop_label.inc   # item 15: the display-paced copying loop
-fi
+cp "$M3/loop_label_inline.inc" /tmp/loop_label.inc   # the frame loop: the chain inline in the game's DCB (item 42)
 cp "$M3/module.map" /tmp/g6-module.map
 
 # 5. the shared struct, so lsfg_test.cpp can read the allocator function pointers
@@ -270,4 +231,4 @@ cp "$M2/alloc_shared.h" /tmp/lsfg-src/alloc_shared.h
 # 5b. the m2r reghook's struct (our registered buffers, the game's buffers): the real header, never a copy
 cp "$NATIVE/m2r/reg_shared.h" /tmp/reg_shared.h
 
-echo "setup.sh: staged LSFG src + vkloader + module files under /tmp (G6_ZEROCOPY=$G6_ZEROCOPY)"
+echo "setup.sh: staged LSFG src + vkloader + module files under /tmp"

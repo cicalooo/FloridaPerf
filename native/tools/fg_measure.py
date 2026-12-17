@@ -1,4 +1,4 @@
-"""Live A/B of the 40->120 loop's modes (loop_label_multi.inc's switches), over FTP.
+"""Live A/B of the 40->120 loop's modes (loop_label_inline.inc's switches), over FTP.
 
 For each mode: set its flag directories in /data (MKD/RMD - the same mechanism as fg_toggle.py), wait for the
 module's twice-a-second poll + a settle time, then read /data/ps5-lsfg-run.txt at the start and end of a window

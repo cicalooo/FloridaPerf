@@ -401,8 +401,8 @@ static bool g_present_fresh = true;
 #define NS_TO_TSC(ns) ((ns) * 1596ull / 1000ull)
 static volatile int64_t g_handle = -1;
 static int32_t g_rate_rc = 1, g_rate_restore_rc = 1; /* 1 = not called yet */
-/* the game's own flip rate, restored when the loop stops: 1 = its 30 fps lock at 60 Hz (the paced loop);
- * loop_label_multi.inc's measure_refresh sets 2 for a 40 fps base at 120 Hz */
+/* the game's own flip rate, restored when the loop stops: 1 = its 30 fps lock at 60 Hz;
+ * loop_label_inline.inc's measure_refresh sets 2 for a 40 fps base at 120 Hz */
 static int32_t g_game_flip_rate = 1;
 static int32_t g_reg_handle = -1; /* the game's VideoOut handle, from m2inj's struct (its RegisterBuffers2 call) */
 static uint64_t g_rate_calls = 0;
@@ -566,9 +566,7 @@ static bool submit_wait(VkCommandBuffer cmd, const char *what)
 
 /* M3d label + present thread: do_frame, flip_hook and frame_worker (the worker build before it
  * is in git history / /tmp/lsfg_test.cpp.pre-label). setup.sh writes g6_build_config.h
- * (G6_ZEROCOPY 0: the display-paced copying loop, loop_label_paced.inc = item 15's 15-minute
- * build; 1: the zero-copy loop, loop_label.inc + do_frame_zc.inc) and stages the matching loop
- * as /tmp/loop_label.inc. */
+ * and stages loop_label_inline.inc as /tmp/loop_label.inc. */
 #include "g6_build_config.h"
 #include "loop_label.inc"
 
@@ -578,11 +576,7 @@ static bool submit_wait(VkCommandBuffer cmd, const char *what)
  * /data/ps5-fg-flow100 or -flow75 (a file or a directory) overrides it - read once, at bring-up, so a
  * change needs a relaunch. The 30->60 build keeps 1.0, the proven setting. */
 #ifndef G6_FLOW_SCALE
-#if G6_MULTIGEN
 #define G6_FLOW_SCALE 0.5f
-#else
-#define G6_FLOW_SCALE 1.0f
-#endif
 #endif
 #if !G6_NO_LSFG
 static float flow_scale_wanted(void)
@@ -2001,46 +1995,6 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
     }
     mark(9);
 
-    /* ---- zero-copy (patch_lsfg_zerocopy.py): LSFG's frame and output images IN our display buffers.
-     * The m2r reghook's buffer addresses are needed before Backend::Create; each buffer becomes a
-     * borrowed VkDeviceMemory (the driver's ps5vk_ps5_memory_at). 32 MiB each: what a tiled 4K image
-     * asks for; its padding past the 30x17 tiles is never touched. Pair p = (gen our_bufs[2p],
-     * real our_bufs[2p+1]). Anything missing -> the copying path. ---- */
-#if G6_ZEROCOPY
-    bool zc_wanted = false;
-    {
-        volatile struct reg_shared *reg = (volatile struct reg_shared *)REG_STRUCT_ADDR;
-        if (reg->magic == REG_MAGIC_MIRROR && reg->expanded == 1)
-        {
-            VkDeviceMemory mem[4] = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
-            int32_t rc[4] = {-1, -1, -1, -1};
-            bool ok = true;
-            for (int k = 0; k < 4; k++)
-            {
-                if (reg->buf_virt[k] != 0)
-                    rc[k] = (int32_t)ps5vk_ps5_memory_at(device, (void *)(uintptr_t)reg->buf_virt[k], 0x2000000ull,
-                                                          &mem[k]);
-                ok = ok && rc[k] == 0;
-            }
-            flog("/data/ps5-framegen-logs/ps5-worker.txt", "zero-copy memories: rc %d %d %d %d at %llx %llx %llx %llx -> %s\n", rc[0],
-                 rc[1], rc[2], rc[3], (unsigned long long)reg->buf_virt[0], (unsigned long long)reg->buf_virt[1],
-                 (unsigned long long)reg->buf_virt[2], (unsigned long long)reg->buf_virt[3],
-                 ok ? "binding LSFG's frames + outputs" : "copying path");
-            if (ok)
-            {
-                lsfg::g_bind_outputs[0] = mem[0]; /* pair 0 generated (our index 2) */
-                lsfg::g_bind_frames[0] = mem[1];  /* pair 0 real      (our index 3) */
-                lsfg::g_bind_outputs[1] = mem[2]; /* pair 1 generated (our index 4) */
-                lsfg::g_bind_frames[1] = mem[3];  /* pair 1 real      (our index 5) */
-                zc_wanted = true;
-            }
-        }
-        else
-            flog("/data/ps5-framegen-logs/ps5-worker.txt", "zero-copy: no reghook buffers (magic %llx expanded %llu) -> copying path\n",
-                 (unsigned long long)reg->magic, (unsigned long long)reg->expanded);
-    }
-#endif
-
     std::string error;
     g_backend = new lsfg::Backend();
 #if G6_NO_LSFG
@@ -2061,20 +2015,6 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
      * r8 storage declarations retyped - the port's designed path). 0 forced the R8
      * path and vkCreateImage refused it (VK_ERROR_FORMAT_NOT_SUPPORTED). */
     bool created = g_backend->Create(pd, device, allocator, modules, LSFG_W, LSFG_H, LSFG_FORMAT, g_flow, error, -1);
-#if G6_ZEROCOPY
-    if (!created && zc_wanted)
-    {
-        /* the zero-copy binding refused: the copying path, with LSFG's own images */
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "zero-copy Backend::Create failed (%s) -> retrying with LSFG's own images\n",
-             error.c_str());
-        lsfg::g_bind_frames[0] = lsfg::g_bind_frames[1] = VK_NULL_HANDLE;
-        lsfg::g_bind_outputs[0] = lsfg::g_bind_outputs[1] = VK_NULL_HANDLE;
-        zc_wanted = false;
-        error.clear();
-        g_backend = new lsfg::Backend();
-        created = g_backend->Create(pd, device, allocator, modules, LSFG_W, LSFG_H, LSFG_FORMAT, g_flow, error, -1);
-    }
-#endif
 #endif /* !G6_NO_LSFG */
     /* 2026-12-03: LSFG's 76 pipelines are compiled above at every start, whatever the generator. Each compile now runs
      * inside the compile arena (patch_common.py: lsfg_heap_scope around CreateComputePipeline); their small blocks
@@ -2101,12 +2041,6 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         }
         return 10;
     }
-#if G6_ZEROCOPY
-    /* zero-copy only if both outputs and both (unmapped, bound) frame images took */
-    g_zero_copy = zc_wanted && g_backend->TwoTargets() && g_backend->FrameMapped() == nullptr;
-    flog("/data/ps5-framegen-logs/ps5-worker.txt", "frame step: %s (two targets %d, frame mapped %p)\n",
-         g_zero_copy ? "ZERO-COPY" : "copying", g_backend->TwoTargets() ? 1 : 0, g_backend->FrameMapped());
-#endif
 #endif /* !G6_FSR4_F4 */
     mark(7);
 
@@ -2345,8 +2279,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         g_period_ticks = (uint64_t)((double)FRAME_PERIOD_NS * (double)g_tsc_hz / 1e9);
         flog("/data/ps5-framegen-logs/ps5-worker.txt", "tsc %llu Hz (kernel %llu): limiter period %llu ticks\n",
              (unsigned long long)g_tsc_hz, (unsigned long long)hz, (unsigned long long)g_period_ticks);
-#if G6_MULTIGEN
-        /* 40->120: 120 Hz -> 2 generated per real at a 40 fps base, 60 Hz -> 1 at 30 (loop_label_multi.inc) */
+        /* 40->120: 120 Hz -> 2 generated per real at a 40 fps base, 60 Hz -> 1 at 30 (loop_label_inline.inc) */
 #ifdef G6_HAS_MENU
         if (g_reg_handle >= 0)
             menu_hz_bringup(g_reg_handle); /* 120 Hz output (menu.inc), before the refresh is measured */
@@ -2355,7 +2288,6 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
             measure_refresh(g_reg_handle);
         else
             flog("/data/ps5-framegen-logs/ps5-worker.txt", "refresh: no game handle in m2inj's struct -> 1 generated per real, 30 fps\n");
-#endif
     }
     /* (b3) the frame worker: an 8 MiB stack, the pthread_attr_setstack + pthread_create pattern proven
      * at markers 81-83. It idles until the hook publishes a frame.
@@ -2390,10 +2322,8 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
              rc_create, ps5vk_debug_compute_barrier(device));
         if (rc_create != 0)
             return 18;
-#if G6_MULTIGEN
-        /* the pipeline's present thread (loop_label_multi.inc): without it the worker presents itself */
+        /* the pipeline's present thread (loop_label_inline.inc): without it the worker presents itself */
         start_present_thread();
-#endif
 #if G6_MVVIEW
         mvview_init(device, allocator); /* the motion-vector view (mvview.inc, inline loop only) */
 #endif

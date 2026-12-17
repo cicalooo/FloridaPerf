@@ -11,7 +11,7 @@ the moment the game has rendered it.
   - generate: per target, one set per current frame i (3): sampled (previous = (i + 2) % 3, current = i), chosen by
     count % 3 (follows from descriptor_sets.size()); its pool request grows from x2 to x3;
   - the descriptor pool gets headroom (64 -> 128 fixed sets, 4096 -> 8192 descriptors a type).
-Run on the /tmp work copy after the other LSFG patches (setup.sh, G6_MULTIGEN=1). Anchors must match exactly once.
+Run on the /tmp work copy after the other LSFG patches (setup.sh). Anchors must match exactly once.
 """
 import sys
 
