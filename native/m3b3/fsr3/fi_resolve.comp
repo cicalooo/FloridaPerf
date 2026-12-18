@@ -1082,6 +1082,10 @@ void main()
     bool hdrLight = is_10bit() && (max(maxWarp, max(max3(pxA0.rgb), max3(pxB0.rgb))) > 145.0);
 
     bool sameSurfO = same_surface_z(zA0, zB0, zP);
+    /* o is the player's car (or another thing that stays put on the screen) in both real frames, but got the motion of
+     * the road beside it: a field texel on the car's outline covers both. Not a farther thing (the sky behind a lamp). */
+    const bool oStays = hasPrevDepth && m2 > 64.0 && max(zA0, zB0) < zP * 1.10 + 0.1 &&
+                        dot(dmA0.xy, mGame) < 0.20 * m2 && dot(dmB0.xy, mGame) < 0.20 * m2;
 
     if (cmp8 && m2 > 4.0 && ((inA && on_compass(ivec2(qA), true)) || (inB && on_compass(ivec2(qB), true))))
     {
@@ -1188,6 +1192,11 @@ void main()
     {
         outRgb = near0;
         dbg = 13;
+    }
+    else if (oStays)
+    {
+        outRgb = u0; /* the car's own pixel: a warped sample here drew the road and the tyres' shadow onto its body */
+        dbg = 12;
     }
     else if (tHeld)
     {

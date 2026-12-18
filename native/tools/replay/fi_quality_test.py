@@ -75,11 +75,16 @@ class Scene:
             blot = np.clip((noise(gx / 1.7, gz / 1.7, 9) - 0.62) * 9.0, 0, 1) * np.clip(40.0 / z, 0, 1)
             v = v - 26.0 * blot
         shadow = np.zeros((h, w), np.float32)
+        contact = np.zeros((h, w), np.float32)
         for c in self.cars:
             zc = c["z"](t)
             s = soft(gx, c["x0"] - 0.35, c["x1"] + 0.45, 0.10) * soft(z, zc - 1.1, zc + 4.6, 0.12)
             shadow = np.maximum(shadow, np.where(ground, s, 0))
-        v = v - 34.0 * shadow
+            if c["tyres"]:  # darker where each tyre stands
+                for a, b in tyre_x(c):
+                    s = soft(gx, a - 0.05, b + 0.05, 0.08) * soft(z, zc - 0.10, zc + 0.6, 0.10)
+                    contact = np.maximum(contact, np.where(ground, s, 0))
+        v = v - 34.0 * shadow - 24.0 * contact
         sky = 120.0 + 25.0 * np.clip((HOR - (y + HOR)) / HOR, 0, 1)
         v = np.where(ground, v, sky)
         rgb[...] = v[..., None]
@@ -90,7 +95,13 @@ class Scene:
             if zc < 1.0:
                 continue
             u, q = x * zc / F, CAM - y * zc / F  # the rear's plane: metres across, metres above the road
-            m = (u > c["x0"]) & (u < c["x1"]) & (q > c["y0"]) & (q < c["y1"]) & (zc < z)
+            if c["tyres"]:  # on the road, under the body; the tread turns (not in the vectors)
+                m = sum((u > a) & (u < b) for a, b in tyre_x(c)).astype(bool) & (q > 0.0) & (q < 0.40) & (zc < z)
+                tread = 26.0 + 9.0 * (noise(u / 0.03, (q + cz) / 0.02, 40 + i) * 2 - 1)
+                rgb = np.where(m[..., None], tread[..., None], rgb)
+                z, own, shadow = np.where(m, zc, z), np.where(m, i + 1, own), np.where(m, 0, shadow)
+            q = q - c["bob"](t)  # the body on its springs
+            m = (u > c["x0"]) & (u < c["x1"]) & (q > c["y0"]) & (q < c["y1"]) & (zc < z + 0.01)
             fx = (u - c["x0"]) / (c["x1"] - c["x0"])
             body = c["col"] + 10.0 * (noise(u / 0.05, q / 0.05, 20 + i) * 2 - 1)
             body = body + np.where((q > 0.95) & (np.abs(fx - 0.5) < 0.38), -28.0, 0.0)  # the window
@@ -112,10 +123,13 @@ class Scene:
         y = ((np.arange(RH, dtype=np.float32) + 0.5) * k - HOR)[:, None]
         dz = np.zeros((RH, RW), np.float32)
         dz[:] = self.camz(t) - self.camz(tprev)  # the world: farther from the camera before
+        dy = np.zeros((RH, RW), np.float32)
         for i, c in enumerate(self.cars):
             dz = np.where(own == i + 1, c["z"](tprev) - c["z"](t), dz)
+            body = (own == i + 1) & (CAM - y * z / F > c["y0"] + c["bob"](t))
+            dy = np.where(body, (c["bob"](t) - c["bob"](tprev)) * F / np.maximum(z, 0.1), dy)
         s = np.where(own < 0, 1.0, z / (z + dz))
-        mv = np.stack([x * (s - 1), y * (s - 1)], -1) / k
+        mv = np.stack([x * (s - 1), y * (s - 1) + dy], -1) / k
         d = np.where(z >= FAR, 0.0, NEAR / z)
         return mv.astype(np.float16), d.astype(np.float32)
 
@@ -206,14 +220,19 @@ def same3(a, b):
     return ~grow(n, 1)
 
 
-def car(x0, x1, z, col, y0=0.22, y1=1.42):
-    return dict(x0=x0, x1=x1, y0=y0, y1=y1, z=z, col=col)
+def car(x0, x1, z, col, y0=0.22, y1=1.42, tyres=False, bob=lambda t: 0.0):
+    """tyres: stand on the road under the body, with their own contact shadow; bob(t): the body's height, m"""
+    return dict(x0=x0, x1=x1, y0=y0, y1=y1, z=z, col=col, tyres=tyres, bob=bob)
+
+
+def tyre_x(c):
+    return (c["x0"] + 0.06, c["x0"] + 0.32), (c["x1"] - 0.32, c["x1"] - 0.06)
 
 
 def scenes():
     """name -> (scene, frame interval before A, interval A -> B, optical flow field or None)"""
-    def drive(v, rel, cls=Scene):
-        own = car(-0.95, 0.95, lambda t: 4.6, 74.0)
+    def drive(v, rel, cls=Scene, **kw):
+        own = car(-0.95, 0.95, lambda t: 4.6, kw.pop("col", 74.0), **kw)
         lead = car(2.3, 4.2, lambda t: 13.0 - rel * t, 112.0)
         onco = car(-4.6, -2.8, lambda t: 24.0 - (v + 18.0) * t, 92.0)
         return cls(lambda t: 100.0 + v * t, [own, lead, onco])
@@ -226,6 +245,9 @@ def scenes():
         "sun 40 fps": (drive(26.0, 5.0, SunScene), 1 / 40, 1 / 40, None),
         "night 40 fps": (drive(26.0, 5.0, NightScene), 1 / 40, 1 / 40, None),
     }
+    tyres = dict(tyres=True, y0=0.27, bob=lambda t: 0.008 * np.sin(50.0 * t))
+    out["tyres 40 fps"] = (drive(33.0, 6.0, col=120.0, **tyres), 1 / 40, 1 / 40, None)
+    out["tyres sun 34 fps"] = (drive(26.0, 5.0, SunScene, col=130.0, **tyres), 1 / 34, 1 / 34, None)
     px = 64.0
     of = np.zeros((34, 60, 2), np.float16)
     of[14:19, 21:37, 0] = -px / 8.0  # the flow the pyramid finds on the sliding shadow: 270p px, B's place -> A's
@@ -273,6 +295,10 @@ def regions(sc, own, sh, z):
     out = {"rear": near, "shadow": shd, "road": rest & ~near & ~shd & (z < 60)}
     if isinstance(sc, NightScene):
         out["lights"] = sc.lit
+    if sc.cars[0]["tyres"]:  # the own car's lower edge, both sides of it: the road there, the car there
+        low = np.arange(H)[:, None] > HOR + (CAM - 0.60) * F / sc.cars[0]["z"](0)
+        out["contact"] = grow(own == 1, 40) & rest & low
+        out["body"] = grow(own == 0, 40) & (own == 1) & low
     return out
 
 
@@ -312,7 +338,8 @@ def main():
     sys.exit(1 if fail else 0)
 
 
-# scene -> region -> (err, repeat %): the resolve of 2026-12-18 plus a margin. 1f10130's fails 11 of them.
+# scene -> region -> (err, repeat %): the resolve of 2026-12-18 plus a margin. 1f10130's fails 11 of them, 4e6740c's the
+# car's body beside its tyres. (body: hardly any of its pixels move, so its repeat says nothing.)
 LIMITS = {
     "drive 40 fps steady": {"rear": (3.7, 4.8), "shadow": (7.8, 6.5), "road": (5.6, 4.0)},
     "drive base 55 -> 38": {"rear": (3.7, 5.4), "shadow": (8.2, 6.5), "road": (6.0, 4.0)},
@@ -320,6 +347,9 @@ LIMITS = {
     "slow 40 fps": {"rear": (1.6, 2.9), "shadow": (4.4, 8.7), "road": (1.5, 6.6)},
     "sun 40 fps": {"rear": (4.6, 2.0), "shadow": (11.3, 2.7), "road": (6.3, 1.9)},
     "night 40 fps": {"rear": (1.7, 32.0), "shadow": (3.7, 1.0), "road": (1.9, 5.2), "lights": (0.3, 4.4)},
+    "tyres 40 fps": {"rear": (4.4, 3.5), "shadow": (7.8, 6.5), "road": (5.6, 4.0), "contact": (8.2, 5.0), "body": (1.8, 100.0)},
+    "tyres sun 34 fps": {"rear": (6.4, 2.0), "shadow": (12.8, 2.0), "road": (8.0, 1.7), "contact": (11.9, 1.7),
+                         "body": (2.7, 100.0)},
     "still camera, moving shadow": {"shadow": (0.7, 2.0), "road": (0.1, 1.0)},
 }
 
