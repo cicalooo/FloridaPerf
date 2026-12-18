@@ -571,8 +571,6 @@ static void menu_refresh(void)
     s.ups_greyed = menu_upscaler_greyed();
     menu_ups_helps(g_ival[IT_UPSCALER], s.ups_greyed, &s.ups_help, &s.render_help);
     s.f4fg_now = __atomic_load_n(&g_f4fg_on, __ATOMIC_ACQUIRE);
-    s.f5_x3 = s.f4fg_now && g_f5_x3;
-    s.f5_x4 = s.f4fg_now && g_f5_x4;
 #if G6_FSR4_F4
     s.rcas_f4 = g_ival[IT_UPSCALER] == UPS_FSR4 || g_ival[IT_UPSCALER] == UPS_FSR4FULL;
     s.f4s_gen = f4s_menu_state();
@@ -1592,7 +1590,6 @@ struct menu_bar_f4
     long long prims;                  /* prims= (-1: -) */
     int papx;                         /* papx= (-1: -) */
     int gpu_pct;                      /* F5f: GPU busy % (fsr4_rstat.inc; -1: not known) - not in the status line */
-    bool f5h;                         /* F5h: x4's fallback runs (the status line's dyn=x2-30) */
 };
 static menu_bar_f4 g_bar_f4[2];
 static volatile uint32_t g_bar_f4_seq = 0; /* the slot last written: seq & 1 (0: none yet) */

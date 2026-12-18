@@ -1,6 +1,6 @@
 #!/bin/bash
-# F5 (THIET-KE-F5-X3-FSR3.md S7): the host test of f5_pick.h - Frame gen's memory tier beside FSR4 (x3 not asked =
-# F4z2's rule to the byte; X3 only with 80 MiB left for the game) and the generated frames a block may carry.
+# The host test of f5_pick.h: Frame gen's memory layout beside FSR4 (F4z2's rule to the byte, and FSR4 not picked at
+# launch), the generated frames a real one carries, and copy first.
 #   bash native/m3b3/fsr4/tests/run_f5_test.sh
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

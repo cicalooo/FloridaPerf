@@ -53,27 +53,17 @@ enum
     FSR3_P_FI_RESOLVE_HW = 15,
     FSR3_P_FI_RESOLVE_SW = 16,
     FSR3_P_MV_PREP_SNAP = 17, /* pass 11 reading MOTION's early snapshot (PSSR): fi_mv_prep.comp -DFROM_SNAP=1 */
-    /* F5d (THIET-KE-F5D-X4.md S4): the passes that write per generated frame, built again with -DFSR3_X4=1 for a block
-     * with three (t 1/4, 2/4, 3/4): a third optical-flow field, key slot and pyramid level 1 each (gen_fsr3_spv_h.sh).
-     * Made on the x4 store only (fsr3_init); a block with one or two runs passes 8..13 / 17 as before */
-    FSR3_P_FI_OF_CLEAR_X4 = 18,
-    FSR3_P_FI_OF_SCATTER_X4 = 19,
-    FSR3_P_FI_OF_RESOLVE_X4 = 20,
-    FSR3_P_MV_PREP_X4 = 21,
-    FSR3_P_MV_SKEYS_X4 = 22,
-    FSR3_P_MV_SWRITE_X4 = 23,
-    FSR3_P_MV_PREP_SNAP_X4 = 24,
     /* F7a (NGHIEN-CUU-FSR3-OPT.md #1 stage 1): pass 16 with B through the hardware's 2_10_10_10_UNORM view
      * (fi_resolve.comp -DB_HW10=1), beside FSR4 only - built the first time a block wants it (/data/ps5-fg-fsr3-hw10) */
-    FSR3_P_FI_RESOLVE_B10 = 25,
+    FSR3_P_FI_RESOLVE_B10 = 18,
     FSR3_PASSES_BASE = 18, /* every build's: 0..17 */
-    FSR3_PASSES = 26
+    FSR3_PASSES = 19
 };
 #if FSR3_F4S
 static_assert(FSR3_PASS_COUNT == FSR3_PASSES, "fsr3_spv.h holds every pass (fsr3/gen_fsr3_spv_h.sh)");
 #else
 /* the lanes without FSR4 Frame gen take fsr3_spv.h, which keeps the build toolchain's 18 passes (glslang 16.2; it is
- * never regenerated from WSL). They never make the FSR3_X4 passes (fsr3_init makes them under FSR3_F4S only) */
+ * never regenerated from WSL). They never make pass 18 (beside FSR4 only) */
 static_assert(FSR3_PASS_COUNT == FSR3_PASSES_BASE || FSR3_PASS_COUNT == FSR3_PASSES,
               "fsr3_spv.h holds passes 0..17, or every pass (fsr3/gen_fsr3_spv_h.sh)");
 #endif
@@ -85,8 +75,7 @@ struct fsr3_push
                             bit 8 = no_of, bit 9 = mv_prep_clear, bit 10 = is_cut */
     uint32_t level;
     uint32_t num_levels;
-    uint32_t dir;        /* OF: 0 = B->A, 1 = A->B | MV/OF_FI: gens (1 or 2; 3: the FSR3_X4 passes) | Resolve: gen index
-                            (0 or 1; 2 on the x4 store) */
+    uint32_t dir;        /* OF: 0 = B->A, 1 = A->B | MV/OF_FI: gens | Resolve: gen index */
     float t;
     uint32_t w;
     uint32_t h;
@@ -128,7 +117,7 @@ static volatile bool g_fsr3_shold = true, g_fsr3_crl = true, g_fsr3_croad = true
 static bool g_fsr3_5s_said = false;
 /* F7a (NGHIEN-CUU-FSR3-OPT.md), beside FSR4 only - live, read by fsr3_poll_f4s from f4s_poll; each false (today's path)
  * while its switch is absent:
- *   g_fsr3_hw10 (/data/ps5-fg-fsr3-hw10, #1 stage 1): with 10-bit buffers the resolves are pass 25 - B read through the
+ *   g_fsr3_hw10 (/data/ps5-fg-fsr3-hw10, #1 stage 1): with 10-bit buffers the resolves are pass 18 - B read through the
  *     hardware's 2_10_10_10_UNORM view, the game's frame's raw view re-installed with format word 50 around them only;
  *   g_fsr3_uimo_fast (#2, ON by default since F7b, measured 0.43 -> 0.09 ms a block; /data/ps5-fg-uimo-full = off): UI
  *     motion's PASS 13 sets a tile whose B mask is A's unmoved STILL at once (mvfg.comp hud_mask bit 29; the same states
@@ -156,7 +145,6 @@ static VkImageView g_fsr3_of_pred[FSR3_LEVELS] = {};
 static VkImageView g_fsr3_of_ba = VK_NULL_HANDLE;
 static VkImageView g_fsr3_of_ab = VK_NULL_HANDLE;         /* Phase 1: A->B flow | Phase 2: gen 0 forward-projected OF */
 static VkImageView g_fsr3_of_ab1 = VK_NULL_HANDLE;        /* Phase 2: gen 1 forward-projected OF (allows parallel 4K resolves!) */
-static uint32_t g_fsr3_of_keys_n = 2u;                    /* F5d: of_keys' slots - 3 on the x4 store */
 static VkImageView g_fsr3_dm[3] = {};                     /* Phase 2: 3-slot FSR3_MW x FSR3_MH tiled RGBA16F (mv4K, near_near, near_far) */
 static VkBuffer g_fsr3_prev_hist = VK_NULL_HANDLE;
 static VkBuffer g_fsr3_scd = VK_NULL_HANDLE;
@@ -187,19 +175,10 @@ static VkDescriptorSet g_fsr3_set_mv_skeys[3] = {};
 static VkDescriptorSet g_fsr3_set_mv_swrite[3] = {};
 /* UI motion's tile passes on this ring's vectors (mvfg.comp PASS 12, mvfg's layout): [s] reads dm[s] */
 static VkDescriptorSet g_fsr3_set_uimo[3] = {};
-static VkDescriptorSet g_fsr3_set_mv_down4[3][2] = {};    /* [gen 0..2][stage 0: l1->2..5, stage 1: l5->6..9] */
-static VkDescriptorSet g_fsr3_set_fi_resolve[3][3][3][2] = {}; /* [frame r 0..2][dm_slot 0..2][gen 0..2][target 0..1] */
+static VkDescriptorSet g_fsr3_set_mv_down4[2][2] = {};    /* [gen 0..1][stage 0: l1->2..5, stage 1: l5->6..9] */
+static VkDescriptorSet g_fsr3_set_fi_resolve[3][3][2][2] = {}; /* [frame r 0..2][dm_slot 0..2][gen 0..1][target 0..1] */
 /* the same with the sharpened real frames in place of the ring's (post_rcas.inc, "sharpened once"; gens 0..1) */
-static VkDescriptorSet g_fsr3_set_fi_resolve_post[3][3][3][2] = {};
-/* F5d (THIET-KE-F5D-X4.md S4): the FSR3_X4 passes' sets (a block with three generated frames, the x4 store): of_ab2 /
- * MOTION's pyramid 2 level 1 beside the others, the key buffers with a third slot */
-static VkDescriptorSet g_fsr3_set_of_clear_x4 = VK_NULL_HANDLE;
-static VkDescriptorSet g_fsr3_set_of_scatter_x4[2] = {};
-static VkDescriptorSet g_fsr3_set_of_resolve_x4 = VK_NULL_HANDLE;
-static VkDescriptorSet g_fsr3_set_mv_prep_x4[3] = {};
-static VkDescriptorSet g_fsr3_set_mv_prep_snap_x4[3] = {};
-static VkDescriptorSet g_fsr3_set_mv_skeys_x4[3] = {};
-static VkDescriptorSet g_fsr3_set_mv_swrite_x4[3] = {};
+static VkDescriptorSet g_fsr3_set_fi_resolve_post[3][3][2][2] = {};
 static bool g_fsr3_post_sets = false; /* they exist */
 static bool g_fsr3_post_pre = false;  /* this block's resolves read them */
 /* lsfg_hdr.inc: with hardware 10-bit, the two pictures the resolve reads carry the 2_10_10_10 words in place of the
@@ -228,10 +207,6 @@ static int g_fsr3_nmade = 0, g_fsr3_nrefused = 0;
 static VmaAllocator g_fsr3_made_va = VK_NULL_HANDLE;
 static uint64_t g_fsr3_made_bytes = 0, g_fsr3_made_dm_bytes = 0; /* all of them; the three dm images' */
 static uint64_t g_fsr3_pipes_ms = 0; /* the pipelines' build time (the F4s build line) */
-static bool g_fsr3_x3_sets = false;  /* F5: the second generated frame's resolve sets exist (the x3 store) */
-static bool g_fsr3_x4_sets = false;  /* F5d: the third generated frame's passes, images and sets exist (the x4 store) */
-static VkImageView g_fsr3_of_ab2 = VK_NULL_HANDLE; /* F5d: gen 2's forward-projected OF (the x4 store only) */
-static uint32_t g_fsr3_x4_pipes = 0; /* F5d: the FSR3_X4 pipelines made (the F4s build line counts them) */
 static bool f4s_place_before(void);      /* fsr4/fsr4_f4s.inc: the memory type, the numbers before; false: none */
 static bool f4s_place_after(bool made);  /* fsr4/fsr4_f4s.inc: the placed line; false: FSR3 unavailable */
 static void fsr3_made_add(VmaAllocator va, VkImage image, VkImageView view, VkBuffer buffer, VmaAllocation alloc,
@@ -354,19 +329,13 @@ static void fsr3_drop(VkDevice device)
     }
     g_fsr3_nmade = 0;
     g_fsr3_made_bytes = g_fsr3_made_dm_bytes = 0;
-    g_fsr3_x3_sets = false;
-    __atomic_store_n(&g_f5_x3_ready, false, __ATOMIC_RELEASE); /* F5: no block carries two generated frames */
-    g_fsr3_x4_sets = false;
-    g_fsr3_x4_pipes = 0;
-    __atomic_store_n(&g_f5_x4_ready, false, __ATOMIC_RELEASE); /* F5d: nor three */
     g_fsr3_set_uimo[0] = g_fsr3_set_uimo[1] = g_fsr3_set_uimo[2] = VK_NULL_HANDLE; /* F5h: gone with the pool */
     for (int l = 0; l < FSR3_LEVELS; l++)
     {
         g_fsr3_luma[0][l] = g_fsr3_luma[1][l] = VK_NULL_HANDLE;
         g_fsr3_of_raw[l] = g_fsr3_of_filt[l] = g_fsr3_of_pred[l] = VK_NULL_HANDLE;
     }
-    g_fsr3_of_ba = g_fsr3_of_ab = g_fsr3_of_ab1 = g_fsr3_of_ab2 = VK_NULL_HANDLE;
-    g_fsr3_of_keys_n = 2u;
+    g_fsr3_of_ba = g_fsr3_of_ab = g_fsr3_of_ab1 = VK_NULL_HANDLE;
     g_fsr3_dm[0] = g_fsr3_dm[1] = g_fsr3_dm[2] = VK_NULL_HANDLE;
     g_fsr3_prev_hist = g_fsr3_scd = g_fsr3_of_keys = VK_NULL_HANDLE;
     if (g_fsr3_sampler)
@@ -428,22 +397,6 @@ static bool fsr3_pass(VkDevice device, int pass, const VkDescriptorType *types, 
         flog("/data/ps5-framegen-logs/ps5-worker.txt", "fsr3: pipeline pass %d FAILED (rc %d)\n", pass, (int)rc);
     return rc == VK_SUCCESS;
 }
-
-#if FSR3_F4S
-/* F5d: one pass's objects given back (the FSR3_X4 passes when one of them failed; fsr3_drop gives back all) */
-static void fsr3_pass_drop(VkDevice device, int pass)
-{
-    if (g_fsr3_pipe[pass])
-        vkDestroyPipeline(device, g_fsr3_pipe[pass], nullptr);
-    if (g_fsr3_playout[pass])
-        vkDestroyPipelineLayout(device, g_fsr3_playout[pass], nullptr);
-    if (g_fsr3_dsl[pass])
-        vkDestroyDescriptorSetLayout(device, g_fsr3_dsl[pass], nullptr);
-    g_fsr3_pipe[pass] = VK_NULL_HANDLE;
-    g_fsr3_playout[pass] = VK_NULL_HANDLE;
-    g_fsr3_dsl[pass] = VK_NULL_HANDLE;
-}
-#endif
 
 static void fsr3_init(VkDevice device, VmaAllocator allocator)
 {
@@ -524,34 +477,6 @@ static void fsr3_init(VkDevice device, VmaAllocator allocator)
          FSR3_PASSES_BASE, ok_of ? "ok" : "FAILED", ok_fi ? "ok" : "FAILED",
          (unsigned long long)(TSC_NS(c0, tsc()) / 1000000ull));
 #if FSR3_F4S
-    /* F5d S4 (THIET-KE-F5D-X4.md): on the x4 store only, the FSR3_X4 passes - the per-generated-frame passes with the
-     * third one's binding (of_ab2, MOTION's pyramid 2 level 1) appended to their layouts. Not part of ok_fi: one that
-     * fails is given back and FSR3 stays x3 there (g_f5_x4_ready never comes up). The x2 and x3 layouts make none */
-    g_fsr3_x4_pipes = 0;
-    if (g_f5_x4 && ok_fi)
-    {
-        const VkDescriptorType t_of_field_x4[] = {SI, SB, ST, ST, ST};                /* of_clear / of_resolve + ofField2 */
-        const VkDescriptorType t_mv_prep_x4[] = {SI, SI, ST, ST, ST, SB, SB, ST};      /* + lvl1c */
-        const VkDescriptorType t_mv_prep_snap_x4[] = {SB, SI, ST, ST, ST, SB, SB, ST}; /* + lvl1c */
-        const VkDescriptorType t_mv_swrite_x4[] = {SI, SB, ST, ST, ST};               /* + lvl1c */
-        const uint64_t c4 = tsc();
-        const uint32_t n4 = g_fsr3_snap_ok ? 7u : 6u;
-        const bool ok4 = fsr3_pass(device, FSR3_P_FI_OF_CLEAR_X4, t_of_field_x4, 5) &&
-                         fsr3_pass(device, FSR3_P_FI_OF_SCATTER_X4, t_of_scatter, 5) &&
-                         fsr3_pass(device, FSR3_P_FI_OF_RESOLVE_X4, t_of_field_x4, 5) &&
-                         fsr3_pass(device, FSR3_P_MV_PREP_X4, t_mv_prep_x4, 8) &&
-                         fsr3_pass(device, FSR3_P_MV_SKEYS_X4, t_mv_skeys, 2) &&
-                         fsr3_pass(device, FSR3_P_MV_SWRITE_X4, t_mv_swrite_x4, 5) &&
-                         (!g_fsr3_snap_ok || fsr3_pass(device, FSR3_P_MV_PREP_SNAP_X4, t_mv_prep_snap_x4, 8));
-        if (ok4)
-            g_fsr3_x4_pipes = n4;
-        else
-            for (int p = FSR3_P_FI_OF_CLEAR_X4; p <= FSR3_P_MV_PREP_SNAP_X4; p++)
-                fsr3_pass_drop(device, p);
-        flog(L, "fsr3: F5 x4 store - the third generated frame's %u FSR3_X4 pipelines (passes 18..%d) -> %s (%llu ms)\n",
-             n4, g_fsr3_snap_ok ? 24 : 23, ok4 ? "ok" : "FAILED (FSR3 stays x3)",
-             (unsigned long long)(TSC_NS(c4, tsc()) / 1000000ull));
-    }
     g_fsr3_pipes_ms = TSC_NS(c0, tsc()) / 1000000ull;
     /* F4s needs phase 2 (frame interpolation); its own images and buffers go into the blocks held already */
     if (!ok_of || !ok_fi || !f4s_place_before())
@@ -607,33 +532,13 @@ static void fsr3_init(VkDevice device, VmaAllocator allocator)
     bool fi_res = ok_fi && g_fg_ready;
     if (fi_res)
     {
-        g_fsr3_of_keys_n = 2u;
-#if FSR3_F4S
-        /* F5d: on the x4 store with its passes, a third slot (60 x 34 words more); refused, the two of x3 below */
-        if (g_fsr3_x4_pipes != 0u)
-        {
-            const int refused = g_fsr3_nrefused;
-            g_fsr3_of_keys = fsr3_buffer(allocator, of_keys_bytes / 2u * 3u, false, nullptr);
-            if (g_fsr3_of_keys)
-                g_fsr3_of_keys_n = 3u;
-            else
-                g_fsr3_nrefused = refused; /* not counted: the two-slot buffer is tried next */
-        }
-        if (!g_fsr3_of_keys)
-#endif
-            g_fsr3_of_keys = fsr3_buffer(allocator, of_keys_bytes, false, nullptr);
+        g_fsr3_of_keys = fsr3_buffer(allocator, of_keys_bytes, false, nullptr);
         fi_res = g_fsr3_of_keys != VK_NULL_HANDLE;
         for (int s = 0; s < 3 && fi_res; s++)
         {
             g_fsr3_dm[s] = fsr3_image(device, allocator, VK_FORMAT_R16G16B16A16_SFLOAT, FSR3_MW, FSR3_MH);
             fi_res = g_fsr3_dm[s] != VK_NULL_HANDLE;
         }
-#if FSR3_F4S
-        /* F5d: gen 2's optical-flow field (the x4 store, three key slots): after everything x3 has, and outside fi_res -
-         * refused, FSR3 runs x3 there (g_fsr3_x4_sets) */
-        if (fi_res && g_fsr3_of_keys_n == 3u)
-            g_fsr3_of_ab2 = fsr3_image(device, allocator, VK_FORMAT_R16G16_SFLOAT, g_fsr3_fw[0], g_fsr3_fh[0]);
-#endif
     }
 
     VkSamplerCreateInfo sci = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -997,182 +902,6 @@ static void fsr3_init(VkDevice device, VmaAllocator allocator)
                     for (int target = 0; target < 2; target++)
                         g_fsr3_set_fi_resolve[r][dms][0][target] = set;
             }
-            /* F5 (THIET-KE-F5-X3-FSR3.md S3): the x3 store - the second generated frame's resolve sets, bound as they
-             * are outside the diet store: its own scattered optical-flow field (of_ab1), level 1 of MOTION's second
-             * pyramid (its own images in this layout, mvfg.inc), the second output image. Without them FSR3 stays x2
-             * (fi_sets is not touched): g_f5_x3_ready then never comes up */
-            g_fsr3_x3_sets = false;
-            if (g_f5_x3 && fi_sets)
-            {
-                const VkImageView out1 = g_backend->OutputView(1, 0);
-                bool x3 = pa && out1 && g_f4q_gview && g_fsr3_of_ab1 && g_fg_lvl[1][1] && g_fg_lvl[1][1] != g_fg_lvl[0][1];
-                for (int dms = 0; dms < 3 && x3; dms++)
-                {
-                    const VkDescriptorSet set = alloc_set(FSR3_P_FI_RESOLVE_HW);
-                    if (!set)
-                    {
-                        x3 = false;
-                        break;
-                    }
-                    w.begin(set);
-                    w.image(CS, pa, g_fsr3_sampler);
-                    w.image(CS, g_f4q_gview, g_fsr3_sampler);
-                    w.image(CS, g_fsr3_of_ab1, g_fsr3_sampler);
-                    w.image(SI, g_fg_lvl[1][1]);
-                    w.image(SI, g_fsr3_dm[(dms + 2) % 3]);
-                    w.image(SI, g_fsr3_dm[dms]);
-                    w.buffer(g_fg_tags, FG_TAGS_BYTES);
-                    w.image(ST, out1);
-                    w.buffer(g_fg_masks, FG_MASK_BYTES);
-                    w.commit(device);
-                    for (int r = 0; r < 3; r++)
-                        for (int target = 0; target < 2; target++)
-                            g_fsr3_set_fi_resolve[r][dms][1][target] = set;
-                }
-                g_fsr3_x3_sets = x3;
-                flog(L, "fsr3: F5 x3 store - the second generated frame's 3 resolve sets (optical flow ab1, pyramid 1 "
-                        "level 1 %p, output [0][1] %p) -> %s\n",
-                     (void *)g_fg_lvl[1][1], (void *)out1, x3 ? "ok" : "FAILED (FSR3 stays x2)");
-            }
-            /* F5d S4 (THIET-KE-F5D-X4.md): the x4 store - the third generated frame. The FSR3_X4 passes' sets (of_ab2
-             * and MOTION's pyramid 2 level 1 beside the others; the field's keys and of_keys with a third slot), down4
-             * over pyramid 2, its 3 resolve sets (output [0][2]). Without any of them FSR3 stays x3 on the x4 store
-             * (fi_sets is not touched): g_f5_x4_ready then never comes up */
-            g_fsr3_x4_sets = false;
-            if (g_f5_x4 && fi_sets && g_fsr3_x3_sets)
-            {
-                static_assert((uint64_t)FSR3_MW * FSR3_MH * 4u * 3u <= (uint64_t)FG_RW * FG_RH * 4u * 2u,
-                              "MOTION's keys buffer holds the field's three slots");
-                const VkImageView out2 = g_backend->OutputView(2, 0);
-                const VkDeviceSize keys3_bytes = keys720_bytes / 2u * 3u, of_keys3_bytes = of_keys_bytes / 2u * 3u;
-                bool x4 = g_fsr3_x4_pipes != 0u && g_fsr3_of_keys_n == 3u && g_fsr3_of_ab2 && g_fg_x4_pyr && out2 &&
-                          pa && g_f4q_gview;
-                for (int l = 1; l <= FG_LEVELS && x4; l++)
-                    x4 = g_fg_lvl[2][l] && g_fg_lvl[2][l] != g_fg_lvl[0][l] && g_fg_lvl[2][l] != g_fg_lvl[1][l];
-                auto x4_set = [&](int pass) {
-                    const VkDescriptorSet s = x4 ? alloc_set(pass) : VK_NULL_HANDLE;
-                    x4 = x4 && s;
-                    return s;
-                };
-                g_fsr3_set_of_clear_x4 = x4_set(FSR3_P_FI_OF_CLEAR_X4);
-                if (x4)
-                {
-                    w.begin(g_fsr3_set_of_clear_x4);
-                    w.image(SI, g_fsr3_of_raw[0]);
-                    w.buffer(g_fsr3_of_keys, of_keys3_bytes);
-                    w.image(ST, g_fsr3_of_ab);
-                    w.image(ST, g_fsr3_of_ab1);
-                    w.image(ST, g_fsr3_of_ab2);
-                    w.commit(device);
-                }
-                for (int cur = 0; cur < 2 && x4; cur++)
-                {
-                    g_fsr3_set_of_scatter_x4[cur] = x4_set(FSR3_P_FI_OF_SCATTER_X4);
-                    if (!x4)
-                        break;
-                    w.begin(g_fsr3_set_of_scatter_x4[cur]);
-                    w.image(SI, g_fsr3_of_raw[0]);
-                    w.image(SI, g_fsr3_luma[cur][0]);
-                    w.image(SI, g_fsr3_luma[cur ^ 1][0]);
-                    w.buffer(g_fsr3_of_keys, of_keys3_bytes);
-                    w.image(ST, g_fsr3_of_pred[0]);
-                    w.commit(device);
-                }
-                g_fsr3_set_of_resolve_x4 = x4_set(FSR3_P_FI_OF_RESOLVE_X4);
-                if (x4)
-                {
-                    w.begin(g_fsr3_set_of_resolve_x4);
-                    w.image(SI, g_fsr3_of_pred[0]);
-                    w.buffer(g_fsr3_of_keys, of_keys3_bytes);
-                    w.image(ST, g_fsr3_of_ab);
-                    w.image(ST, g_fsr3_of_ab1);
-                    w.image(ST, g_fsr3_of_ab2);
-                    w.commit(device);
-                }
-                for (int s = 0; s < 3 && x4; s++)
-                {
-                    g_fsr3_set_mv_prep_x4[s] = x4_set(FSR3_P_MV_PREP_X4);
-                    g_fsr3_set_mv_skeys_x4[s] = x4_set(FSR3_P_MV_SKEYS_X4);
-                    g_fsr3_set_mv_swrite_x4[s] = x4_set(FSR3_P_MV_SWRITE_X4);
-                    /* pass 24 beside pass 17 only: FSR3 reads the early snapshot or the live images at every count */
-                    g_fsr3_set_mv_prep_snap_x4[s] = g_fsr3_snap_ok ? x4_set(FSR3_P_MV_PREP_SNAP_X4) : VK_NULL_HANDLE;
-                    if (!x4)
-                        break;
-                    w.begin(g_fsr3_set_mv_prep_x4[s]);
-                    w.image(SI, g_mv_views[0]);
-                    w.image(SI, g_mv_views[1]);
-                    w.image(ST, g_fsr3_dm[s]);
-                    w.image(ST, g_fg_lvl[0][1]);
-                    w.image(ST, g_fg_lvl[1][1]);
-                    w.buffer(g_fg_keys, keys3_bytes);
-                    w.buffer(g_fg_tags, FG_TAGS_BYTES);
-                    w.image(ST, g_fg_lvl[2][1]);
-                    w.commit(device);
-                    if (g_fsr3_snap_ok)
-                    {
-                        w.begin(g_fsr3_set_mv_prep_snap_x4[s]);
-                        w.buffer(g_fg_snap, (VkDeviceSize)FG_RW * FG_RH * 8u * 3u); /* as pass 17's sets */
-                        w.image(SI, g_mv_views[1]);
-                        w.image(ST, g_fsr3_dm[s]);
-                        w.image(ST, g_fg_lvl[0][1]);
-                        w.image(ST, g_fg_lvl[1][1]);
-                        w.buffer(g_fg_keys, keys3_bytes);
-                        w.buffer(g_fg_tags, FG_TAGS_BYTES);
-                        w.image(ST, g_fg_lvl[2][1]);
-                        w.commit(device);
-                    }
-                    w.begin(g_fsr3_set_mv_skeys_x4[s]);
-                    w.image(SI, g_fsr3_dm[s]);
-                    w.buffer(g_fg_keys, keys3_bytes);
-                    w.commit(device);
-                    w.begin(g_fsr3_set_mv_swrite_x4[s]);
-                    w.image(SI, g_fsr3_dm[s]);
-                    w.buffer(g_fg_keys, keys3_bytes);
-                    w.image(ST, g_fg_lvl[0][1]);
-                    w.image(ST, g_fg_lvl[1][1]);
-                    w.image(ST, g_fg_lvl[2][1]);
-                    w.commit(device);
-                }
-                for (int st = 0; st < 2 && x4; st++)
-                {
-                    g_fsr3_set_mv_down4[2][st] = x4_set(FSR3_P_MV_DOWN4);
-                    if (!x4)
-                        break;
-                    const int l0 = st == 0 ? 1 : 5; /* stage 0: level 1 -> 2..5, stage 1: 5 -> 6..9 (as h = 0, 1) */
-                    w.begin(g_fsr3_set_mv_down4[2][st]);
-                    w.image(SI, g_fg_lvl[2][l0]);
-                    for (int k = 1; k <= 4; k++)
-                        w.image(ST, g_fg_lvl[2][l0 + k]);
-                    w.commit(device);
-                }
-                for (int dms = 0; dms < 3 && x4; dms++)
-                {
-                    const VkDescriptorSet set = x4_set(FSR3_P_FI_RESOLVE_HW);
-                    if (!x4)
-                        break;
-                    w.begin(set);
-                    w.image(CS, pa, g_fsr3_sampler);
-                    w.image(CS, g_f4q_gview, g_fsr3_sampler);
-                    w.image(CS, g_fsr3_of_ab2, g_fsr3_sampler);
-                    w.image(SI, g_fg_lvl[2][1]);
-                    w.image(SI, g_fsr3_dm[(dms + 2) % 3]);
-                    w.image(SI, g_fsr3_dm[dms]);
-                    w.buffer(g_fg_tags, FG_TAGS_BYTES);
-                    w.image(ST, out2);
-                    w.buffer(g_fg_masks, FG_MASK_BYTES);
-                    w.commit(device);
-                    for (int r = 0; r < 3; r++)
-                        for (int target = 0; target < 2; target++)
-                            g_fsr3_set_fi_resolve[r][dms][2][target] = set;
-                }
-                g_fsr3_x4_sets = x4;
-                flog(L, "fsr3: F5 x4 store - the third generated frame's sets (FSR3_X4 passes %u, optical flow ab2 %p, "
-                        "keys in 3 slots %d, pyramid 2 level 1 %p, output [0][2] %p: clear, scatter 2, resolve, prep 3%s, "
-                        "keys 3, write 3, down4 2, resolve 3) -> %s\n",
-                     g_fsr3_x4_pipes, (void *)g_fsr3_of_ab2, (int)(g_fsr3_of_keys_n == 3u), (void *)g_fg_lvl[2][1],
-                     (void *)out2, g_fsr3_snap_ok ? " + 3 from the early snapshot" : "",
-                     x4 ? "ok" : "FAILED (FSR3 stays x3)");
-            }
         }
 #else
         for (int r = 0; r < 3; r++)
@@ -1205,10 +934,6 @@ static void fsr3_init(VkDevice device, VmaAllocator allocator)
     g_fsr3_ready = sets;
     g_fsr3_fi_ready = fi_sets;
 #if FSR3_F4S
-    /* F5: from here a live FSR3 block may carry two generated frames (fsr4/fsr4_f4s.inc f5_gens_cap) */
-    __atomic_store_n(&g_f5_x3_ready, sets && fi_sets && g_fsr3_x3_sets, __ATOMIC_RELEASE);
-    /* F5d: and three on the x4 store (f4s_fsr3_block; the worker asks for them from THIET-KE-F5D-X4.md S6 on) */
-    __atomic_store_n(&g_f5_x4_ready, sets && fi_sets && g_fsr3_x3_sets && g_fsr3_x4_sets, __ATOMIC_RELEASE);
     flog(L, "fsr3: descriptor sets on F4q's diet store (luma 2, resolve 3, UI motion 3 %s, no warp / sharpened sets) -> "
             "%s; %s (field %ux%u)\n",
          g_fsr3_set_uimo[0] && g_fsr3_set_uimo[1] && g_fsr3_set_uimo[2] ? "ok (F5h)" : "FAILED - UI is held, not moved",
@@ -1342,7 +1067,7 @@ static void fsr3_poll_f4s(void)
     const bool hw10 = sw_on("/data/ps5-fg-fsr3-hw10");
     if (hw10 != g_fsr3_hw10 || !said)
         flog(L, "live: FSR3 10-bit resolve %s\n",
-             hw10 ? "reads B through the hardware's 2_10_10_10 view: pass 25 (/data/ps5-fg-fsr3-hw10)"
+             hw10 ? "reads B through the hardware's 2_10_10_10 view: pass 18 (/data/ps5-fg-fsr3-hw10)"
                   : "decodes B in software as before: pass 16 (/data/ps5-fg-fsr3-hw10 = the hardware's view)");
     g_fsr3_hw10 = hw10;
     const bool uimo_fast = !sw_on("/data/ps5-fg-uimo-full"); /* F7b: on by default */
@@ -1490,7 +1215,7 @@ static bool fsr3_sw_resolve_ready(void)
     return g_fsr3_pipe[FSR3_P_FI_RESOLVE_SW] != VK_NULL_HANDLE;
 }
 #if FSR3_F4S
-/* F7a (/data/ps5-fg-fsr3-hw10): pass 25 built the first time a 10-bit block wants it - once a session, under the
+/* F7a (/data/ps5-fg-fsr3-hw10): pass 18 built the first time a 10-bit block wants it - once a session, under the
  * compiler's own arena as pass 16. Its crash guard as F4s's build: FSR3_B10_BUILDING is there only while it is being
  * built; a session that finds it (the build before did not finish) never builds it. False: not there - the block
  * resolves with pass 16, as without the switch */
@@ -1507,19 +1232,19 @@ static bool fsr3_b10_resolve_ready(void)
         struct stat st;
         if (stat(FSR3_B10_BUILDING, &st) == 0)
         {
-            flog(L, "fsr3: pass 25 (B through the hardware's 10-bit view) not built: " FSR3_B10_BUILDING " is there (its "
+            flog(L, "fsr3: pass 18 (B through the hardware's 10-bit view) not built: " FSR3_B10_BUILDING " is there (its "
                     "build did not finish in an earlier session; remove it to try again) - pass 16 as before\n");
             return false;
         }
         if (mkdir(FSR3_B10_BUILDING, 0777) != 0)
         {
-            flog(L, "fsr3: pass 25 not built: could not make " FSR3_B10_BUILDING " - pass 16 as before\n");
+            flog(L, "fsr3: pass 18 not built: could not make " FSR3_B10_BUILDING " - pass 16 as before\n");
             return false;
         }
         const VkDescriptorType CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, SI = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
                                SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
         const VkDescriptorType t_fi_resolve[] = {CS, CS, CS, SI, SI, SI, SB, ST, SB}; /* as fsr3_init's: the same sets */
-        flog(L, "fsr3: pass 25 (the 10-bit resolve with B through the hardware's 2_10_10_10 view, %u words) wanted - "
+        flog(L, "fsr3: pass 18 (the 10-bit resolve with B through the hardware's 2_10_10_10 view, %u words) wanted - "
                 "building it now\n",
              g_fsr3_spv_words[FSR3_P_FI_RESOLVE_B10]);
         const uint64_t c0 = tsc();
@@ -1528,13 +1253,13 @@ static bool fsr3_b10_resolve_ready(void)
         lsfg_heap_scope(-1);
         if (rmdir(FSR3_B10_BUILDING) != 0)
             (void)unlink(FSR3_B10_BUILDING);
-        flog(L, "fsr3: pass 25 -> %s (%llu ms)\n", ok ? "ok" : "FAILED: pass 16 resolves the 10-bit blocks this session",
+        flog(L, "fsr3: pass 18 -> %s (%llu ms)\n", ok ? "ok" : "FAILED: pass 16 resolves the 10-bit blocks this session",
              (unsigned long long)(TSC_NS(c0, tsc()) / 1000000ull));
     }
     return g_fsr3_pipe[FSR3_P_FI_RESOLVE_B10] != VK_NULL_HANDLE;
 }
 /* F7a: the game's frame (B: the raw view f4q_diet_begin installs, word 56) with format word 50 - 2_10_10_10_UNORM,
- * lsfg_hdr.inc's LH_FMT_2101010 - for pass 25's resolves only, then f4q_diet_begin's words again: every other pass of
+ * lsfg_hdr.inc's LH_FMT_2101010 - for pass 18's resolves only, then f4q_diet_begin's words again: every other pass of
  * the block reads B as 8_8_8_8 and unpacks the words itself (of_luma, pass 7, the UI mask check, the copy into P). ps5vk
  * takes a view's words when a dispatch is recorded: the resolves recorded in between carry 50, the rest 56 */
 static void fsr3_b10_window(bool open)
@@ -1549,12 +1274,12 @@ static void fsr3_b10_window(bool open)
     ps5vk_ps5_set_raw_view(g_f4q_gview, w);
     if (g_fsr3_b10_blocks++ == 0)
         flog("/data/ps5-framegen-logs/ps5-worker.txt",
-             "fsr3: F7a first pass 25 block: the game's frame at %#llx read with words %08x %08x %08x %08x around the "
+             "fsr3: F7a first pass 18 block: the game's frame at %#llx read with words %08x %08x %08x %08x around the "
              "resolves (%08x %08x %08x %08x otherwise)\n",
              (unsigned long long)g_f4q_gsrc, w[0], w[1], w[2], w[3], g_f4q_gw[0], g_f4q_gw[1], g_f4q_gw[2], g_f4q_gw[3]);
 }
 #else
-static void fsr3_b10_window(bool) /* pass 25 is the diet store's only */
+static void fsr3_b10_window(bool) /* pass 18 is the diet store's only */
 {
 }
 #endif
@@ -1590,18 +1315,8 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     const uint64_t count = g_backend->Advance();
     const uint32_t r = (uint32_t)(count % 3ull);
     const uint32_t cur = (uint32_t)(count & 1ull);
-#if FSR3_F4S
-    /* F5d S4: three on the x4 store once its passes and sets are there (f4s_fsr3_block asks for them only then) */
-    const uint32_t gens_max = g_fsr3_x4_sets ? 3u : 2u;
-#else
-    const uint32_t gens_max = 2u;
-#endif
-    if (gens < 1u || gens > gens_max)
+    if (gens < 1u || gens > 2u)
         gens = 1u;
-    /* F5d: a block with three generated frames runs the FSR3_X4 passes (a third field, key slot and level 1); one or
-     * two run passes 8..13 / 17 as before */
-    const bool x4 = gens == 3u;
-
     if (FSR3_F4S && g_fg_copy)
         return false; /* F4s: no copy path of its own (no warp sets); fsr4_f4s.inc gives these blocks to MOTION */
     if (g_fg_copy)
@@ -1667,15 +1382,9 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
 
         const bool active = !first && !stale && !cut;
         const bool run_of = !g_fsr3_noof && !g_fsr3_noof_live; /* F7a: the live switch beside FSR4 (fsr3_poll_f4s) */
-#if FSR3_F4S
-        /* generated frame g at (g + 1) / (gens + 1): 1/2; 1/3, 2/3 as always; F5d: 1/4, 2/4, 3/4 (f5_pick.h f5_gen_t,
-         * host-tested: x2 and x3 get the exact floats they had) */
-        const float tg[3] = {f5_gen_t(0u, gens), f5_gen_t(1u, gens), f5_gen_t(2u, gens)};
-#else
-        const float tg[3] = {gens == 2u ? (1.0f / 3.0f) : 0.5f, 2.0f / 3.0f, 2.0f / 3.0f};
-#endif
+        const float tg[2] = {gens == 2u ? (1.0f / 3.0f) : 0.5f, 2.0f / 3.0f};
         const float t0 = tg[0];
-        const float t1 = gens >= 2u ? tg[1] : 2.0f / 3.0f; /* one: unread, MOTION's push (passes 5, 7) carries it as before */
+        const float t1 = tg[1]; /* one: unread, MOTION's push (passes 5, 7) carries it as before */
 
         fsr3_push pc = {};
         pc.rw = rw;
@@ -1732,16 +1441,13 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
          * The Pro's TAA mode has an early snapshot too (es_fallback_insert, after the upscaler's apply), so FSR3 reads it
          * there as well. Without one for that frame (base PS5, a Pro with PSSR off and no TAA mode, /data/ps5-fg-
          * noearlysnap) pass 11 reads the live images as before. */
-        const VkDescriptorSet snap_set = x4 ? g_fsr3_set_mv_prep_snap_x4[next_slot] : g_fsr3_set_mv_prep_snap[next_slot];
+        const VkDescriptorSet snap_set = g_fsr3_set_mv_prep_snap[next_slot];
         const bool from_snap = g_fsr3_snap_ok && snap_set != VK_NULL_HANDLE && es_early(seq) &&
                                rw <= FG_RW && rh <= FG_RH &&
                                g_fg_slot_seq[next_slot] == seq + 1ull && g_fg_slot_w[next_slot] != 0u &&
                                g_fg_slot_h[next_slot] != 0u;
-        /* F5d: three generated frames - passes 24 / 21, which clear the third slot and level 1 as well */
-        const int mv_pass = from_snap ? (x4 ? FSR3_P_MV_PREP_SNAP_X4 : FSR3_P_MV_PREP_SNAP)
-                                      : (x4 ? FSR3_P_MV_PREP_X4 : FSR3_P_MV_PREP);
-        const VkDescriptorSet mv_set = from_snap ? snap_set
-                                                 : (x4 ? g_fsr3_set_mv_prep_x4[next_slot] : g_fsr3_set_mv_prep[next_slot]);
+        const int mv_pass = from_snap ? FSR3_P_MV_PREP_SNAP : FSR3_P_MV_PREP;
+        const VkDescriptorSet mv_set = from_snap ? snap_set : g_fsr3_set_mv_prep[next_slot];
         if (from_snap)
         {
             pc.rw = g_fg_slot_w[next_slot];
@@ -1788,7 +1494,7 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
 
         int res_pass = sw_hdr ? FSR3_P_FI_RESOLVE_SW : FSR3_P_FI_RESOLVE_HW;
 #if FSR3_F4S
-        /* F7a (/data/ps5-fg-fsr3-hw10): pass 25 in place of pass 16 - only with 10-bit buffers (pass 16's blocks: SDR
+        /* F7a (/data/ps5-fg-fsr3-hw10): pass 18 in place of pass 16 - only with 10-bit buffers (pass 16's blocks: SDR
          * keeps pass 15), and only once it is built (else pass 16, as without the switch) */
         if (res_pass == FSR3_P_FI_RESOLVE_SW && g_fsr3_hw10 && fsr3_b10_resolve_ready())
             res_pass = FSR3_P_FI_RESOLVE_B10;
@@ -1827,7 +1533,7 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
                 fsr3_b10_window(true); /* F7a: B through format word 50 for these dispatches only */
             for (uint32_t g = 0; g < gens; g++)
             {
-                pc.t = tg[g]; /* t0, t1 (F5d: and t2) */
+                pc.t = tg[g]; /* t0, t1 */
                 pc.dir = g;
                 fsr3_dispatch_ex(cmd, rp, fsr3_fi_set((uint32_t)r, (uint32_t)curr_slot, g, target & 1u), pc,
                                  (FSR3_OW + 7u) / 8u, (FSR3_OH + 7u) / 8u, 1u, g + 1u == gens);
@@ -1864,8 +1570,8 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
             pc.dir = gens;
             pc.w = g_fsr3_fw[0];
             pc.h = g_fsr3_fh[0];
-            fsr3_dispatch_ex(cmd, x4 ? FSR3_P_FI_OF_CLEAR_X4 : FSR3_P_FI_OF_CLEAR,
-                             x4 ? g_fsr3_set_of_clear_x4 : g_fsr3_set_of_clear, pc, of_gx, of_gy, 1u, !has_hud);
+            fsr3_dispatch_ex(cmd, FSR3_P_FI_OF_CLEAR,
+                             g_fsr3_set_of_clear, pc, of_gx, of_gy, 1u, !has_hud);
         }
         if (has_hud)
         {
@@ -1878,8 +1584,8 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         pc.t = t0;
         pc.w = FSR3_MW;
         pc.h = FSR3_MH;
-        fsr3_dispatch_ex(cmd, x4 ? FSR3_P_MV_SKEYS_X4 : FSR3_P_MV_SKEYS,
-                         x4 ? g_fsr3_set_mv_skeys_x4[curr_slot] : g_fsr3_set_mv_skeys[curr_slot], pc, mv_gx, mv_gy, 1u,
+        fsr3_dispatch_ex(cmd, FSR3_P_MV_SKEYS,
+                         g_fsr3_set_mv_skeys[curr_slot], pc, mv_gx, mv_gy, 1u,
                          !run_of && !has_hud);
         if (run_of)
         {
@@ -1899,8 +1605,8 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         pc.t = t0;
         pc.w = FSR3_MW;
         pc.h = FSR3_MH;
-        fsr3_dispatch_ex(cmd, x4 ? FSR3_P_MV_SWRITE_X4 : FSR3_P_MV_SWRITE,
-                         x4 ? g_fsr3_set_mv_swrite_x4[curr_slot] : g_fsr3_set_mv_swrite[curr_slot], pc, mv_gx, mv_gy, 1u,
+        fsr3_dispatch_ex(cmd, FSR3_P_MV_SWRITE,
+                         g_fsr3_set_mv_swrite[curr_slot], pc, mv_gx, mv_gy, 1u,
                          !run_of);
         if (run_of)
         {
@@ -1912,7 +1618,7 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
 
         /* Group 4: 4-level LDS SPD Down stage 0 (l1 -> l2..l5) + OF Search L2 */
         const uint32_t d4_gx0 = (g_fg_lvl_w[2] + 7u) / 8u, d4_gy0 = (g_fg_lvl_h[2] + 7u) / 8u;
-        /* one pyramid a generated frame, the barrier after the last (F5d: h = 2 on the x4 store) */
+        /* one pyramid a generated frame, the barrier after the last */
         for (uint32_t h = 0; h < gens; h++)
             fsr3_dispatch_ex(cmd, FSR3_P_MV_DOWN4, g_fsr3_set_mv_down4[h][0], pc, d4_gx0, d4_gy0, 1u,
                              h + 1u == gens && !run_of);
@@ -1982,8 +1688,8 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
                     pc.t = t0;
                     pc.w = g_fsr3_fw[0];
                     pc.h = g_fsr3_fh[0];
-                    fsr3_dispatch_ex(cmd, x4 ? FSR3_P_FI_OF_SCATTER_X4 : FSR3_P_FI_OF_SCATTER,
-                                     x4 ? g_fsr3_set_of_scatter_x4[cur] : g_fsr3_set_of_scatter[cur], pc, of_gx, of_gy,
+                    fsr3_dispatch_ex(cmd, FSR3_P_FI_OF_SCATTER,
+                                     g_fsr3_set_of_scatter[cur], pc, of_gx, of_gy,
                                      1u, true);
                 }
                 else
@@ -1992,8 +1698,8 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
                     pc.t = t0;
                     pc.w = g_fsr3_fw[0];
                     pc.h = g_fsr3_fh[0];
-                    fsr3_dispatch_ex(cmd, x4 ? FSR3_P_FI_OF_RESOLVE_X4 : FSR3_P_FI_OF_RESOLVE,
-                                     x4 ? g_fsr3_set_of_resolve_x4 : g_fsr3_set_of_resolve, pc, of_gx, of_gy, 1u, true);
+                    fsr3_dispatch_ex(cmd, FSR3_P_FI_OF_RESOLVE,
+                                     g_fsr3_set_of_resolve, pc, of_gx, of_gy, 1u, true);
                 }
             }
         }
@@ -2003,11 +1709,7 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
          * with the world (prompts, markers over their objects) is moved, not held - fi_resolve bit 14 */
         if ((pc.flags & 4096u) && g_fg_uimo_on && g_fsr3_set_uimo[curr_slot])
         {
-            /* F5h: an x4 block's third time rides in pc.t (PASS 13 lists it with the second's: fi_resolve reads list
-             * min(dir, 1)); fpc itself goes on to passes 5 and 7 unchanged */
             fg_push upc = fpc;
-            if (x4)
-                upc.t = tg[2];
             if (g_fsr3_uimo_fast)
                 upc.hud_mask |= 1u << 29; /* F7a: PASS 13's early-out (mvfg.comp UIMO_FAST; /data/ps5-fg-uimo-fast) */
             mvfg_uimo_tiles(cmd, 13, g_fsr3_set_uimo[curr_slot], upc); /* #163's 12 */
@@ -2027,7 +1729,7 @@ static bool fsr3_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
             fsr3_b10_window(true);
         for (uint32_t g = 0; g < gens; g++)
         {
-            pc.t = tg[g]; /* t0, t1 (F5d: and t2 - output [0][2]) */
+            pc.t = tg[g]; /* t0, t1 */
             pc.dir = g;
             fsr3_dispatch_ex(cmd, rp, fsr3_fi_set((uint32_t)r, (uint32_t)curr_slot, g, target & 1u), pc,
                              (FSR3_OW + 7u) / 8u, (FSR3_OH + 7u) / 8u, 1u, g + 1u == gens);

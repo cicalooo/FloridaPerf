@@ -2263,17 +2263,13 @@ static void f4fg_refuse(const char *fmt, ...)
 }
 /* the Frame gen pool as the driver sizes it, everything in the order the store and mvfg_init make it: F4i's store (frame
  * ring 3 + outputs 2) and MOTION with two pyramids, or F4q's diet store (P - a storage image too - + one output) and one
- * pyramid, or F5's x3 store (diet with x3: P + two outputs by generation, two pyramids), or F5d's x4 store (P + three
- * outputs, f5_fg_layout's pyramids). outs / pyramids / share_l0: f5_pick.h f5_layout (f5_fg_layout gives the session's;
- * the placing is f5_fg_pool, host-tested). 0 when the driver refused a throw-away image or buffer.
- * F5d S0: the driver's own size of a pyramid's level 0 (the [CHUA DO] of THIET-KE-F5D-X4.md 4 - option B's exact MiB)
- * and of its levels 1..9, kept for f4fg_build's F5d line */
-static VkMemoryRequirements g_f5d_l0 = {}; /* level 0 of a pyramid, as the last f4fg_size had it */
-static uint64_t g_f5d_l19 = 0;             /* levels 1..9 of a pyramid, placed one after another */
+ * pyramid (lay: f5_pick.h f5_fg_layout; the placing is f5_fg_pool, host-tested). 0 when the driver refused a throw-away
+ * image or buffer */
 static_assert(FG_LEVELS + 1 <= F5_FG_LEVELS_MAX, "f5_pick.h f5_fg_reqs holds every level of a pyramid");
-static uint64_t f4fg_size(VkDevice device, VmaAllocator allocator, bool diet, uint32_t outs, uint32_t pyramids,
-                          bool share_l0, uint64_t *store_out, uint64_t *motion_out)
+static uint64_t f4fg_size(VkDevice device, VmaAllocator allocator, const f5_layout &lay, uint64_t *store_out,
+                          uint64_t *motion_out)
 {
+    const bool diet = lay.frames == 1u;
     VmaAllocatorInfo vai = {};
     vmaGetAllocatorInfo(allocator, &vai);
     VkPhysicalDeviceProperties pp = {};
@@ -2307,24 +2303,12 @@ static uint64_t f4fg_size(VkDevice device, VmaAllocator allocator, bool diet, ui
             if (l > 0)
                 lw = (lw + 1u) / 2u, lh = (lh + 1u) / 2u;
             ok = take(f4fg_req_image(device, lw, lh, VK_FORMAT_R16G16B16A16_SFLOAT, fg_use, 1u, &r), &q.lvl[l]);
-            if (ok && l == 0)
-                g_f5d_l0 = r;
         }
         q.nlvl = FG_LEVELS + 1;
     }
     if (!ok)
         return 0;
-    uint64_t at = 0;
-    for (int l = 1; l <= FG_LEVELS; l++)
-        f5_place(q.lvl[l], gran, &at);
-    g_f5d_l19 = at;
-    const f5_layout lay = {diet ? 1u : 3u, outs, pyramids, share_l0};
     return f5_fg_pool(&q, gran, lay, F4FG_MARGIN, store_out, motion_out);
-}
-static uint64_t f4fg_size(VkDevice device, VmaAllocator allocator, const f5_layout &lay, uint64_t *store_out,
-                          uint64_t *motion_out)
-{
-    return f4fg_size(device, allocator, lay.frames == 1u, lay.outs, lay.pyramids, lay.share_l0, store_out, motion_out);
 }
 
 /* F4q 2 (THIET-KE-F4Q 2): at module start, before FSR4's reservation - does the diet store fit beside FSR4 with its 4K
@@ -2336,14 +2320,13 @@ static_assert(F5_HEADROOM == F4FG_HEADROOM, "f5_pick.h keeps the game's headroom
 static bool f4q_diet_decide(VkDevice device, VmaAllocator allocator, uint64_t all, uint64_t n1440, uint64_t *take)
 {
     uint64_t store = 0, motion = 0;
-    const uint64_t pool = f4fg_size(device, allocator, f5_fg_layout(true, false, false), &store, &motion);
+    const uint64_t pool = f4fg_size(device, allocator, f5_fg_layout(true), &store, &motion);
     uint64_t big = 0, sum = 0;
     f4fg_free(&big, &sum);
     const bool off = sw_on(F4Q_RING3_FLAG);
-    /* F4q's rule (off: no diet pool to try); Base PS5 1440p-only reserves n1440. The x3 / x4 layouts (f5_pick.h) are never
-     * asked for: every mode runs one generated frame (f5_gens_for_mode), so their extra outputs would only cost memory */
+    /* F4q's rule (off: no diet pool to try); Base PS5 1440p-only reserves n1440 */
     (void)all;
-    const int tier = f5_tier_base_ps5(sum, big, n1440, off ? 0 : pool, 0, 0, false, false, take);
+    const int tier = f5_tier(sum, big, n1440, off ? 0 : pool, take);
     const char *v = "SHORT: Frame gen gives its store (F4n)";
     const bool ok = tier == F5_TIER_BOTH || tier == F5_TIER_BOTH_M8;
     if (off)
@@ -2391,19 +2374,17 @@ static void f4fg_build(VkDevice device, VmaAllocator allocator)
         return;
     }
     const bool diet = g_f4q_diet; /* F4q: the diet store (f4_defer decided it before FSR4's reservation) */
-    const bool x3 = g_f5_x3;      /* F5: with two outputs and both pyramids; FSR4 holds no 4K pair then */
-    if (!((z[2] == 2560u && z[3] == 1440u) || (diet && !x3 && z[2] == 3840u && z[3] == 2160u)))
+    if (!((z[2] == 2560u && z[3] == 1440u) || (diet && z[2] == 3840u && z[3] == 2160u)))
     {
         f4fg_refuse("the game's upscaler outputs %u x %u, not the 1440p FSR4 runs at beside Frame gen%s", z[2], z[3],
-                    x3 ? " x3 (F5: FSR4 keeps its 1440p pairs only)" : diet ? " (or 4K with the diet store)" : "");
+                    diet ? " (or 4K with the diet store)" : "");
         return;
     }
     /* 2. the pool's size: everything the store and mvfg_init make, as the driver sizes it, in that order */
     VmaAllocatorInfo vai = {};
     vmaGetAllocatorInfo(allocator, &vai);
     uint64_t store_bytes = 0, motion_bytes = 0;
-    const bool x4 = g_f5_x4; /* F5d: and a third output (g_f5_x3 is true with it) */
-    const f5_layout lay = f5_fg_layout(diet, x3, x4);
+    const f5_layout lay = f5_fg_layout(diet);
     const uint64_t need = f4fg_size(device, allocator, lay, &store_bytes, &motion_bytes);
     if (!need)
     {
@@ -2415,26 +2396,14 @@ static void f4fg_build(VkDevice device, VmaAllocator allocator)
     /* 3. the kernel must have it in one block, and the game keep F4FG_HEADROOM after it */
     uint64_t big = 0, sum = 0;
     f4fg_free(&big, &sum);
-    char pyr[80];
-    if (x4)
-        snprintf(pyr, sizeof(pyr), ", %u pyramids%s (F5d x4 on the diet store)", lay.pyramids,
-                 lay.share_l0 ? ", level 0 shared" : "");
-    else
-        snprintf(pyr, sizeof(pyr), "%s",
-                 x3 ? ", two pyramids (F5 x3 on the diet store)" : diet ? ", one pyramid (F4q diet)" : "");
     F4L("F4i: Frame gen pool: %.1f MiB (the store %.1f - %s %ux%u + outputs %d x %ux%u; MOTION %.1f at its %ux%u "
         "ring%s; + %.0f margin); the kernel has %.1f MiB in its largest block, %.1f MiB free in all; after the pool the game "
         "would keep %.1f MiB (at least %.0f wanted)\n",
         (double)need / 1048576.0, (double)store_bytes / 1048576.0, diet ? "previous frame 1 x" : "frame ring 3 x", LSFG_W,
-        LSFG_H, (int)lay.outs, LSFG_W, LSFG_H, (double)motion_bytes / 1048576.0, FG_RW, FG_RH, pyr,
+        LSFG_H, (int)lay.outs, LSFG_W, LSFG_H, (double)motion_bytes / 1048576.0, FG_RW, FG_RH,
+        diet ? ", one pyramid (F4q diet)" : "",
         (double)F4FG_MARGIN / 1048576.0, (double)big / 1048576.0,
         (double)sum / 1048576.0, sum > need ? (double)(sum - need) / 1048576.0 : 0.0, (double)F4FG_HEADROOM / 1048576.0);
-    /* F5d S0: a pyramid's level 0 as the driver sizes it - option B's exact MiB (THIET-KE-F5D-X4.md 4, 8) */
-    F4L("F5d: MOTION's pyramid as the driver sizes it: level 0 (%ux%u RGBA16F) %.2f MiB, alignment %llu KiB (%.2f MiB "
-        "raw); levels 1..%d %.2f MiB placed - a pyramid %.2f MiB, one sharing level 0 (x4, option B) %.2f MiB\n",
-        FG_RW, FG_RH, (double)g_f5d_l0.size / 1048576.0, (unsigned long long)(g_f5d_l0.alignment >> 10),
-        (double)((uint64_t)FG_RW * FG_RH * 8u) / 1048576.0, FG_LEVELS, (double)g_f5d_l19 / 1048576.0,
-        (double)(g_f5d_l0.size + g_f5d_l19) / 1048576.0, (double)g_f5d_l19 / 1048576.0);
     {
         /* F4j: would 4K output fit beside Frame gen? FSR4 would reserve g_f4j_need_all (its 4K pairs kept) instead of
          * g_f4.pool_bytes; the game keeps what is left after that and the pool. The output stays 1440p either way in
@@ -2478,17 +2447,7 @@ static void f4fg_build(VkDevice device, VmaAllocator allocator)
     lsfg::Backend *const b = new lsfg::Backend();
     std::string err;
     bool store_ok = b->CreateStore(vai.physicalDevice, device, allocator, LSFG_W, LSFG_H, LSFG_FORMAT, err, lay.frames,
-                                   lay.outs); /* F4q: the diet store - P + one output; F5 x3: + gen 1's; F5d x4: + gen 2's */
-    if (store_ok && x3 && (!b->OutputView(1, 0) || !b->OutputMapped(1, 0)))
-    {
-        store_ok = false;
-        err = "the x3 store has no second generation's output image";
-    }
-    if (store_ok && x4 && (!b->OutputView(2, 0) || !b->OutputMapped(2, 0)))
-    {
-        store_ok = false;
-        err = "the x4 store has no third generation's output image";
-    }
+                                   lay.outs); /* F4q: the diet store - P + one output */
     if (store_ok)
     {
         /* the copy-out is a plain memcpy into the display buffers only when the output is tiled as they are (ps5vk:
@@ -2499,28 +2458,6 @@ static void f4fg_build(VkDevice device, VmaAllocator allocator)
         {
             store_ok = false;
             err = "the output image is not tiled (alignment " + std::to_string((unsigned long long)oreq.alignment) + ")";
-        }
-        if (store_ok && x3)
-        {
-            /* F5: the second generation's output is copied out the same way */
-            vkGetImageMemoryRequirements(device, b->OutputImage(1, 0), &oreq);
-            if (oreq.alignment < 0x200000u)
-            {
-                store_ok = false;
-                err = "the second output image is not tiled (alignment " +
-                      std::to_string((unsigned long long)oreq.alignment) + ")";
-            }
-        }
-        if (store_ok && x4)
-        {
-            /* F5d: and the third generation's */
-            vkGetImageMemoryRequirements(device, b->OutputImage(2, 0), &oreq);
-            if (oreq.alignment < 0x200000u)
-            {
-                store_ok = false;
-                err = "the third output image is not tiled (alignment " +
-                      std::to_string((unsigned long long)oreq.alignment) + ")";
-            }
         }
     }
     if (store_ok)
@@ -2569,18 +2506,8 @@ static void f4fg_build(VkDevice device, VmaAllocator allocator)
         FG_RW, FG_RH, (double)need / 1048576.0, (double)st.statistics.allocationBytes / 1048576.0,
         st.statistics.allocationCount,
         diet ? "; F4q diet store: the current frame read from the game's display buffer, the previous one in P" : "");
-    if (x4)
-        F4L("F5: the x4 store is up (three outputs by generation, %u pyramids%s): FSR3 builds its third generated frame "
-            "on it (the fsr3: F5 x4 store lines); UNLOCK 120HZ then picks x2, x3 or x4 by the frame rate (FSR3; "
-            "/data/ps5-fg-x3cap: x3 at the most, live), Mode 40->120 carries two as on the x3 store; MOTION keeps one, "
-            "none in 40->120\n",
-            lay.pyramids, lay.share_l0 ? ", level 0 shared" : "");
-    else if (x3)
-        F4L("F5: the x3 store is up (two outputs by generation, two pyramids): Mode 40->120 carries two generated frames "
-            "a real one once FSR3 is built and the Generator row is FSR3 (fsr4_f4s.inc); MOTION keeps one, none in "
-            "40->120\n");
-    flog("/data/ps5-framegen-logs/ps5-worker.txt", "fsr4 F4i: Frame gen READY (MOTION beside FSR4, pool %.1f MiB%s)\n",
-         (double)need / 1048576.0, x4 ? "; F5d x4 store" : x3 ? "; F5 x3 store" : "");
+    flog("/data/ps5-framegen-logs/ps5-worker.txt", "fsr4 F4i: Frame gen READY (MOTION beside FSR4, pool %.1f MiB)\n",
+         (double)need / 1048576.0);
     f4_mem_report("after F4i's Frame gen pool", 0, true);
 }
 
@@ -2618,28 +2545,7 @@ static void f4n_pairs_back(void)
 /* module start, after f4fg_build and the FSR 3.1 dry run (f4_defer) */
 static void f4n_after_fg(VkDevice device, VmaAllocator allocator)
 {
-    if (g_f5_x3 && __atomic_load_n(&g_f4fg_on, __ATOMIC_ACQUIRE))
-    {
-        /* F5: the x3 layout runs - FSR4 holds its 1440p pairs only and the store is not given for 4K (its second output
-         * and pyramid took that room): Output stays 1440P this session. Not built: F4n's cases (b) / (c) below - FSR4's
-         * block takes its 4K size back */
-        __atomic_store_n(&g_f4n_yield, F4N_Y_NO, __ATOMIC_SEQ_CST);
-        if (g_f5_x4)
-        {
-            /* F5d: the x4 layout is the x3 layout and more - the same hold (Output 4K is x2 only) */
-            F4L("F5: x4 runs - FSR4's reservation %.1f MiB holds its 1440p pairs only: Output stays 1440P this session "
-                "(Frame gen ON, not ON X3 / ON X4, for Output 4K with Frame gen - x2 there)\n",
-                (double)g_f4.pool_bytes / 1048576.0);
-            flog("/data/ps5-framegen-logs/ps5-worker.txt", "fsr4 F5: x4 runs: Output held at 1440P\n");
-            return;
-        }
-        F4L("F5: x3 runs - FSR4's reservation %.1f MiB holds its 1440p pairs only: Output stays 1440P this session (Frame "
-            "gen ON, not ON X3, for Output 4K with Frame gen)\n",
-            (double)g_f4.pool_bytes / 1048576.0);
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "fsr4 F5: x3 runs: Output held at 1440P\n");
-        return;
-    }
-    if (g_f4q_diet && !g_f5_x3)
+    if (g_f4q_diet)
     {
         /* F4q 4.4: FSR4 reserved its 4K pairs beside the diet store - nothing to give way: the Output row is open, with
          * Frame gen (BOTH) or without it (it was not built: DONE, as F4n's case (b)) */
@@ -3443,7 +3349,7 @@ static void f4m_fsr3_verdict(const char *when)
         const uint64_t unused = blk > used ? blk - used : 0;
         slack = unused > pool_free ? unused - pool_free : 0;
     }
-    /* F5d S0 (THIET-KE-F5D-X4.md 3): those blocks one by one - their size, unused bytes and largest unused range (one
+    /* those blocks one by one - their size, unused bytes and largest unused range (one
      * image needs one range of its size in one block: option C's question). Printed only */
     char blocks[300];
     {
@@ -3677,7 +3583,7 @@ static void f4_defer(VkDevice device, VmaAllocator allocator, uint32_t qf)
                 n1440 = (n1440 + margin + 0x1fffffull) & ~0x1fffffull;
             g_f4q_diet = f4q_diet_decide(device, allocator, all, n1440, &diet_take);
         }
-        /* Base PS5 1440p-only: f5_tier_base_ps5 reserves n1440, so 4K pairs stay left out while FG is asked */
+        /* Base PS5 1440p-only: f4q_diet_decide reserves n1440, so 4K pairs stay left out while FG is asked */
         const bool fg_holds_4k = g_f4fg_asked;
 #endif
         for (int v = 0; v < F4_NVAR; v++)
@@ -3704,8 +3610,7 @@ static void f4_defer(VkDevice device, VmaAllocator allocator, uint32_t qf)
             F4L("  chain %-8s (%s, %s): %d kernels, needs %.1f MiB%s%s%s\n", V.name, V.family ? "FSR4 FULL" : "FSR4", V.what,
                 V.nk, (double)one[v] / 1048576.0,
                 over     ? " - LEFT OUT: over the 400 MiB the reservation may take"
-                : fg_out ? (g_f5_x3 ? " - LEFT OUT while Frame gen x3 runs (F5): Output stays 1440P"
-                                    : " - LEFT OUT while Frame gen runs (F4i); Output 4K brings it back (F4n)")
+                : fg_out ? " - LEFT OUT while Frame gen runs (F4i); Output 4K brings it back (F4n)"
                          : "",
                 f4_untrained(V) ? " - outside the student's trained range (1.333x-2.0x)" : "",
                 V.family == 1 && V.oh > 2u * V.lh
@@ -3726,8 +3631,8 @@ static void f4_defer(VkDevice device, VmaAllocator allocator, uint32_t qf)
         g_f4j_need_all = (need_all + margin + 0x1fffffull) & ~0x1fffffull;
         g_f4m_need_1440 = (need_1440 + margin + 0x1fffffull) & ~0x1fffffull;
 #if G6_FSR4_FG
-        if (g_f4q_diet && !g_f5_x3 && diet_take)
-            need = diet_take; /* F4q: all the pairs (rung 2: 8 MiB less margin); F5 x3: the 1440p pairs, as sized here */
+        if (g_f4q_diet && diet_take)
+            need = diet_take; /* F4q: the 1440p pairs (rung 2: 8 MiB less margin) */
 #endif
         VmaAllocationCreateInfo aci = {};
         aci.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
@@ -4197,11 +4102,7 @@ static void *f4_status_thread(void *)
         /* F4i: MOTION beside FSR4 - the generated frames a real frame now (the worker's count, held at 1), the output
          * rate from it, and the display's refresh */
         const bool fgon = __atomic_load_n(&g_f4fg_on, __ATOMIC_ACQUIRE);
-        /* F5: two with the x3 store and FSR3 in Mode 40->120; F5d S6: three with the x4 store in UNLOCK 120HZ (gens=3,
-         * out = base x 4) */
-        const uint32_t gcapv = f5_gens_cap();
-        const uint32_t gcap = gcapv > 1u ? gcapv : 1u;
-        const uint32_t gn = fgon ? (g_gens > gcap ? gcap : (uint32_t)g_gens) : 0u;
+        const uint32_t gn = fgon ? (g_gens > 1u ? 1u : (uint32_t)g_gens) : 0u;
         char hz[16] = "-";
         if (gn != 0u && g_vblank_ticks != 0u)
             snprintf(hz, sizeof(hz), "%u", (unsigned)((double)g_tsc_hz * 100.0 / (double)g_vblank_ticks + 0.5));
@@ -4222,24 +4123,14 @@ static void *f4_status_thread(void *)
         /* the OnionHEN overlay's DRAWS / GPU TIME (fsr4_rstat.inc): draws= dapx= prims= papx= gpu= gb= gfg= */
         char rkeys[160];
         rstat_tick(rkeys, sizeof(rkeys));
-        /* F5h: the dynamic count - dyn=off, x2 / x3 / x4, or x2-30 (x4's fallback: 30 real + 1 generated, 2 vblanks
-         * each); at the end, after the keys the overlay reads */
-        const bool f5h = __atomic_load_n(&g_f5d_on, __ATOMIC_ACQUIRE) && __atomic_load_n(&g_f5h.on, __ATOMIC_ACQUIRE);
-        char dyn[16];
-        if (!__atomic_load_n(&g_f5d_on, __ATOMIC_ACQUIRE))
-            snprintf(dyn, sizeof dyn, "off");
-        else if (f5h)
-            snprintf(dyn, sizeof dyn, "x2-30");
-        else
-            snprintf(dyn, sizeof dyn, "x%u", (unsigned)__atomic_load_n(&g_f5d.n, __ATOMIC_ACQUIRE));
         char line[420];
         const int n = snprintf(line, sizeof(line),
                                "v=1 seq=%llu fg=%u eng=%s gens=%u base=%u out=%u%s hz=%s hdr=%u ul=%d ups=%s rin=%ux%u "
-                               "rout=%ux%u%s dyn=%s\n",
+                               "rout=%ux%u%s dyn=off\n", /* dyn: the overlay's key of the dynamic count, which is gone */
                                (unsigned long long)++seq, gn != 0u ? 1u : 0u, eng, gn, c100,
                                c100 * (1u + gn), meas, hz, menu_hdr_now() ? 1u : 0u, menu_ups_state(),
                                fsr4 ? (full ? "fsr4full" : "fsr4") : __atomic_load_n(&g_ul_on, __ATOMIC_ACQUIRE) ? "taa" : "off",
-                               have ? K.lw : 0u, have ? K.lh : 0u, have ? K.ow : 0u, have ? K.oh : 0u, rkeys, dyn);
+                               have ? K.lw : 0u, have ? K.lh : 0u, have ? K.ow : 0u, have ? K.oh : 0u, rkeys);
         const int fd = open(F4_STATUS ".tmp", O_WRONLY | O_CREAT | O_TRUNC, 0777);
         if (fd >= 0)
         {
@@ -4272,7 +4163,6 @@ static void *f4_status_thread(void *)
                 bar.prims = at && *at >= '0' && *at <= '9' ? strtoll(at, nullptr, 10) : -1;
             }
             bar.gpu_pct = rstat_busy_pct(); /* F5f: the bar only, not the status line (rstat_gpu.h) */
-            bar.f5h = f5h && gn != 0u;
             menu_bar_f4_put(bar);
             gfxset_tick(rkeys, bar.real_x100); /* F4z: ps5-gfxset.txt (reads only) */
         }

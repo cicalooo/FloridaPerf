@@ -67,8 +67,6 @@ static void page_samples(const int *v, bool hdr, int render_top)
         s.ups_greyed = getenv("MD_UPS_GREYED") != nullptr;
     }
     s.f4fg_now = getenv("MD_F4FG_NOW") != nullptr;
-    s.f5_x3 = s.f4fg_now && getenv("MD_F5_X3") != nullptr;
-    s.f5_x4 = s.f4fg_now && getenv("MD_F5_X4") != nullptr;
     s.rcas_f4 = v[IT_UPSCALER] == UPS_FSR4 || v[IT_UPSCALER] == UPS_FSR4FULL;
     s.f4s_gen = getenv("MD_F4S_GEN") ? atoi(getenv("MD_F4S_GEN")) : 0;
     md_build_pages(s);

@@ -271,18 +271,18 @@ static const char *const MD_COLOR_F4_OFF_HELP =
     "Grades FSR4.1 output only: pick FSR4.1 LITE or FULL\nin Upscaling. GAME TAA is not graded here.";
 #endif
 static const char *const MD_GEN_HELP[2] = {
-    "AMD FidelityFX FSR 3.1 frame gen: 2x, bonus 3x & 4x,\nnative in 120 Hz HDR with SW/HW10 resolve.",
-    "Game motion vectors (2x only): crisp stationary text,\ncaps 40→120 / 30→120 down to 2x."};
+    "AMD FidelityFX FSR 3.1 frame gen: one generated frame\nfor each real one, native in 120 Hz HDR.",
+    "Game motion vectors: one generated frame for each\nreal one, crisp stationary text."};
 #if G6_FSR4_F4
 static const char *const MD_GEN_F4_FSR3_HELP[F4S_MS_COUNT] = {
-    "AMD FidelityFX FSR 3.1: optical flow + interpolation,\nsupports 2x, bonus 3x & 4x beside FSR4 in 1440p HDR.",
+    "AMD FidelityFX FSR 3.1: optical flow + interpolation,\none generated frame for each real one, 1440p HDR.",
     "FSR3 starts in a moment: built once a session, Frame\ngen pauses ~2 s for it. MOTION runs until ready.",
     "FSR3 waits on memory at this launch. MOTION runs\nuntil FSR3 is ready.",
-    "AMD FidelityFX FSR 3.1: optical flow + interpolation,\nsupports 2x, bonus 3x & 4x beside FSR4 in 1440p HDR.",
+    "AMD FidelityFX FSR 3.1: optical flow + interpolation,\none generated frame for each real one, 1440p HDR.",
     "FSR3 could not start this session (see worker log).\nMOTION runs; retries at the next launch.",
     "FSR3 is off this session (/data/ps5-fg-f4s-off).\nMOTION runs instead."};
 static const char *const MD_GEN_F4_MOTION_HELP =
-    "MOTION (2x fallback). Pick FSR3 for bonus 3x & 4x\nand lighter optical-flow cost beside FSR4. Live.";
+    "Game motion vectors, one generated frame for each\nreal one. FSR3 is the default. Live.";
 static const char *const MD_GEN_F4_OFF_HELP =
     "Frame gen is off in Mode or lacked memory at launch.\nPick an active FG mode first.";
 #endif
@@ -308,8 +308,6 @@ struct md_state
     bool ups_greyed; /* the Upscaler row can change nothing */
     const char *ups_help = nullptr, *render_help = nullptr;
     bool f4fg_now = false; /* FSR4 build: frame gen store is active this session */
-    bool f5_x3 = false;    /* x3 layout active */
-    bool f5_x4 = false;    /* x4 layout active */
     bool rcas_f4 = false;  /* FSR4 chain active: Sharpness & Color drive FSR4 RCAS */
     int f4s_gen = 0;       /* FSR3 status for Generator row help (F4S_MS_*) */
 };

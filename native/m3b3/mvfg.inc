@@ -293,9 +293,8 @@ static VkPipelineLayout g_fg_playout[FG_PASSES] = {};
 static VkDescriptorSetLayout g_fg_dsl[FG_PASSES] = {};
 static VkDescriptorPool g_fg_pool = VK_NULL_HANDLE;
 static VkDescriptorSet g_fg_set_snap, g_fg_set_prep, g_fg_set_scatter, g_fg_set_scatter2;
-/* [pyramid][level]; pyramid 2 (F5d, the x4 store): its up sets for levels 1..8 only - FSR3's third generated frame
- * (fsr3.inc), never MOTION (no down sets, nothing at level 0) */
-static VkDescriptorSet g_fg_set_down[3][FG_LEVELS], g_fg_set_up[3][FG_LEVELS];
+/* [pyramid][level] */
+static VkDescriptorSet g_fg_set_down[2][FG_LEVELS], g_fg_set_up[2][FG_LEVELS];
 static VkDescriptorSet g_fg_set_hole[2]; /* pass 10 (the hole motion check), per generated frame */
 static VkDescriptorSet g_fg_set_resolve[3][2][2]; /* [frame count % 3][generation][output set] */
 /* the same sets with the sharpened real frames in place of the ring's (post_rcas.inc, "sharpened once"): made with
@@ -350,10 +349,8 @@ static void f4s_mark(VkCommandBuffer cmd, int which, bool active);
 static inline void f4s_mark(VkCommandBuffer, int, bool) {}
 #endif
 static VkImageView g_fg_dil = VK_NULL_HANDLE;
-/* [pyramid][level]. Pyramid 2 is made on the x4 store only (F5d S3, mvfg_init): levels 1..9 its own, level 0 pyramid
- * 0's (null in every other layout) */
-static VkImageView g_fg_lvl[3][FG_LEVELS + 1] = {};
-static bool g_fg_x4_pyr = false; /* F5d: pyramid 2 and its up sets are there (fsr3.inc's x4 sets need them) */
+/* [pyramid][level] */
+static VkImageView g_fg_lvl[2][FG_LEVELS + 1] = {};
 static uint32_t g_fg_lvl_w[FG_LEVELS + 1], g_fg_lvl_h[FG_LEVELS + 1];
 /* g_fg_tags (16 words, shared by MOTION / LSFG's Guard, FSR3 and post_rcas). MOTION's passes 0 / 8 (also run for
  * LSFG's Guard, lsfg_guard_record) and FSR3's passes never run in the same frame: lsfg_guard_record is skipped while
@@ -805,41 +802,20 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     g_fg_masks = fg_buffer(allocator, FG_MASK_BYTES, false, nullptr); /* phase 2: ~6 MB */
     g_fg_dil = fg_image(device, allocator, FG_RW, FG_RH);
     bool res = g_fg_snap && g_fg_keys && g_fg_tags && tags_mapped && g_fg_dil && g_fg_masks;
-#if G6_FSR4_F4
-    static_assert(F5_X4_PYRAMIDS == 3u && F5_X4_SHARE_L0,
-                  "f5_pick.h sizes the x4 store's pool for the pyramids made below: three, level 0 shared");
-#endif
-    bool x4_pyr = g_f5_x4; /* F5d: pyramid 2, all of it (FSR3's third generated frame) */
     for (int l = 0; l <= FG_LEVELS; l++)
     {
         g_fg_lvl_w[l] = l == 0 ? FG_RW : (g_fg_lvl_w[l - 1] + 1) / 2;
         g_fg_lvl_h[l] = l == 0 ? FG_RH : (g_fg_lvl_h[l - 1] + 1) / 2;
-        for (int h = 0; h < 3; h++)
+        for (int h = 0; h < 2; h++)
         {
             /* F4q C0: the diet store's F4 build generates one frame at the most (gens <= 1), so the second generated
              * frame's pyramid is never read: it shares the first's views. Pass 1 writes both level-0 bindings with the
              * same zeros; pass 3 writes the second only when ntimes > 1 (mvfg.comp) - one image under both is safe.
-             * F5: the x3 layout carries two (FSR3, fsr3.inc): the second pyramid is its own, as outside the diet store.
-             * F5d S3 (THIET-KE-F5D-X4.md 4, option B): the x4 layout carries three, the second's and the third's level
-             * 0 being the first's image - FSR3 reads levels 1..9 only (mv_prep / swrite write level 1, down4 1 -> 9, pass
-             * 5's up sets l = 8..1, the resolve reads level 1) and MOTION's blocks there carry one generated frame (the
-             * C0 reasons above). Pyramid 2 is made on the x4 layout only; one of its images refused leaves FSR3 at x3
-             * (g_fg_x4_pyr), MOTION as it is. The order - level by level, pyramid by pyramid - is f5_pick.h
-             * f5_fg_pool's, which sized the pool */
-            if (h == 2 && !g_f5_x4)
-                continue;
-            VkImageView v = VK_NULL_HANDLE;
-            if (h == 1 && g_f4q_diet && !g_f5_x3)
-                v = g_fg_lvl[0][l];
-            else if (h > 0 && l == 0 && g_f5_x4)
-                v = g_fg_lvl[0][0];
-            else
-                v = fg_image(device, allocator, g_fg_lvl_w[l], g_fg_lvl_h[l]);
+             * The order - level by level, pyramid by pyramid - is f5_pick.h f5_fg_pool's, which sized the pool */
+            const VkImageView v =
+                h == 1 && g_f4q_diet ? g_fg_lvl[0][l] : fg_image(device, allocator, g_fg_lvl_w[l], g_fg_lvl_h[l]);
             g_fg_lvl[h][l] = v;
-            if (h < 2)
-                res = res && v;
-            else
-                x4_pyr = x4_pyr && v;
+            res = res && v;
         }
     }
     if (tags_mapped)
@@ -936,27 +912,6 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
             w.commit(device);
             sets = sets && g_fg_set_down[h][l] && g_fg_set_up[h][l];
         }
-    /* F5d S3: pyramid 2's up sets, levels 1..8 (FSR3 runs pass 5 from l = 8 down to 1 for each generated frame; it
-     * builds levels 2..9 with its own down4). Not needed by MOTION: a set missing leaves FSR3 at x3, MOTION as it is.
-     * The pool's 92 sets / 128 storage images hold them: on the x4 store 54 sets, 101 storage images in all */
-    for (int l = 1; l < FG_LEVELS && x4_pyr; l++)
-    {
-        g_fg_set_up[2][l] = alloc_set(5);
-        if (!g_fg_set_up[2][l])
-        {
-            x4_pyr = false;
-            break;
-        }
-        w.begin(g_fg_set_up[2][l]);
-        w.image(ST, g_fg_lvl[2][l]);
-        w.image(ST, g_fg_lvl[2][l + 1]);
-        w.commit(device);
-    }
-    g_fg_x4_pyr = x4_pyr;
-    if (g_f5_x4)
-        flog(L, "mvfg: F5 x4 store - pyramid 2 (levels 1..%d its own, level 0 pyramid 0's %p as pyramid 1's is) and its "
-                "%d up sets -> %s\n",
-             FG_LEVELS, (void *)g_fg_lvl[0][0], FG_LEVELS - 1, x4_pyr ? "ok" : "FAILED (FSR3 stays x3)");
     for (int h = 0; h < 2; h++)
     {
         g_fg_set_hole[h] = alloc_set(10);

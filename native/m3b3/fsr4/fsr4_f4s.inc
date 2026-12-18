@@ -145,8 +145,7 @@ static bool f4s_place_before(void)
     size_t a_size = 0, a_used = 0, a_live = 0, a_peak = 0;
     unsigned long long a_allocs = 0, a_full = 0;
     lsfg_heap_arena_stats(&a_size, &a_used, &a_live, &a_peak, &a_allocs, &a_full);
-    /* every build's passes, + F5d's FSR3_X4 ones on the x4 store (0 elsewhere: the count is F5c's there) */
-    const int npipes = FSR3_PASSES_BASE - (g_fsr3_snap_ok ? 0 : 1) + (int)g_fsr3_x4_pipes;
+    const int npipes = FSR3_PASSES_BASE - (g_fsr3_snap_ok ? 0 : 1);
     f4s_log("F4s: FSR3 FG beside FSR4: field %ux%u (MOTION's level 1), %d pipelines ok%s (%llu ms), arena %zu -> %zu of %zu "
             "KiB\n",
             FSR3_MW, FSR3_MH, npipes,
@@ -586,20 +585,11 @@ static bool f4s_fsr3_ok(void)
     return false;
 #endif
 }
-/* F5 (THIET-KE-F5-X3-FSR3.md S4): the generated frames a real one may carry now - f5_pick.h's rule on this session's
- * state. 2: the x3 store is up, FSR3 has its second generation's sets, the Generator row is FSR3 and the Mode row is
- * 40->120, or (F5c) UNLOCK 120HZ, where the live switches then pick one or two by the frame rate (f5d_poll). Read by
- * the live switches (the limiter's vblanks), the worker and the status line.
- * F5d S6 (THIET-KE-F5D-X4.md): 3 in UNLOCK 120HZ on the x4 layout once FSR3 has its third generation's sets
- * (g_f5_x4_ready), unless /data/ps5-fg-x3cap (g_f5_x3cap, the live switches); f5d_poll then picks one, two or three.
- * And never more than one while FSR4's chain outputs 4K (f5_out_4k: Output 4K is x2 only - the x3 / x4 layouts leave
- * the 4K pairs out, so this never meets them) */
-static bool f5_out_4k(void) { return false; }
+/* the generated frames a real one may carry now: 0 or 1 (f5_pick.h). Read by the live switches (the limiter's vblanks),
+ * the worker and the status line */
 static uint32_t f5_gens_cap(void)
 {
-    return f5_gens_for_mode(__atomic_load_n(&g_f4fg_on, __ATOMIC_ACQUIRE), __atomic_load_n(&g_f5_x3_ready, __ATOMIC_ACQUIRE),
-                            __atomic_load_n(&g_f5_x4_ready, __ATOMIC_ACQUIRE), f4s_want() && f4s_fsr3_ok(),
-                            g_ival[IT_MODE], __atomic_load_n(&g_f5_x3cap, __ATOMIC_ACQUIRE));
+    return f5_gens_for_mode(__atomic_load_n(&g_f4fg_on, __ATOMIC_ACQUIRE), g_ival[IT_MODE]);
 }
 /* FSR3 can record this block (g_fg_copy: the real frame written through - MOTION's path) */
 static bool f4s_fsr3_can(void)
@@ -1374,35 +1364,11 @@ static uint32_t f4s_rec_end(uint32_t *buf, uint32_t n, uint64_t seq, bool shown)
 #if G6_FSR3
 /* FSR3's block: the diet store's head and tail around fsr3_record (one generated frame, output 0). The measure's (dry):
  * nothing for the present (gens 0) - the frame is written and not shown. The Generator row's (F4S_GEN_FSR3_LIVE): shown
- * when fsr3_record made one (false on the block that primes its history: that frame goes out real-only).
- * F5: two generated frames (outputs [0][0] at t 1/3, [0][1] at 2/3) for a live block on the x3 store - the worker hands
- * 2 only then (f5_block_gens); checked again here, for the sets must exist.
- * F5d (THIET-KE-F5D-X4.md S4): three (t 1/4, 2/4, 3/4, outputs [0][0..2]) for a live block on the x4 store with FSR3's
- * third generation built (g_f5_x4_ready); asked for three without it, two as on the x3 store. The worker asks for three
- * from S6 on: UNLOCK 120HZ on the x4 layout (f5_gens_cap, f5d_poll), the block's count from f5_block_gens - the same
- * test as here, so the present thread shows exactly the outputs written */
-static bool f4s_fsr3_block(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, int gen)
+ * when fsr3_record made one (false on the block that primes its history: that frame goes out real-only) */
+static bool f4s_fsr3_block(VkCommandBuffer cmd, uint64_t seq, int gen)
 {
     f4q_diet_begin(seq);
-    uint32_t n = gens >= 2u && gen == F4S_GEN_FSR3_LIVE && __atomic_load_n(&g_f5_x3_ready, __ATOMIC_ACQUIRE) ? 2u : 1u;
-    if (n == 2u && gens == 3u && __atomic_load_n(&g_f5_x4_ready, __ATOMIC_ACQUIRE))
-        n = 3u;
-    static bool said = false, said4 = false;
-    if (n == 2u && !said)
-    {
-        said = true;
-        f4s_log("F5: live: FSR3 x3 - frame %llu is the first block with two generated frames (t 1/3 and 2/3, outputs "
-                "[0][0] and [0][1])\n",
-                (unsigned long long)seq);
-    }
-    if (n == 3u && !said4)
-    {
-        said4 = true;
-        f4s_log("F5: live: FSR3 x4 - frame %llu is the first block with three generated frames (t 1/4, 2/4 and 3/4, "
-                "outputs [0][0], [0][1] and [0][2])\n",
-                (unsigned long long)seq);
-    }
-    const bool made = fsr3_record(cmd, seq, n, 0u);
+    const bool made = fsr3_record(cmd, seq, 1u, 0u);
     f4q_diet_end(cmd, seq);
     return gen == F4S_GEN_FSR3_LIVE && made;
 }
