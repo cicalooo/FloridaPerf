@@ -112,8 +112,8 @@ static const struct {
     {ST_G_PICTURE, "color-vivid", "Color & contrast: vivid"},
     {ST_G_PICTURE, "color-cinema", "Color & contrast: cinema"},
     /* m3b3/upscale_live.inc (every launch starts native: the module clears these four, unless upscale-keep), one/patches.inc */
-    {ST_G_SIZE, "upscaler-taa", "Upscaling > Upscaler: GAME TAA (default on non-FSR4 builds)"},
-    {ST_G_SIZE, "upscaler-fsr4", "Upscaling > Upscaler: FSR4.1 LITE (Base PS5 default)"},
+    {ST_G_SIZE, "upscaler-taa", "Upscaling > Upscaler: GAME TAA (default)"},
+    {ST_G_SIZE, "upscaler-fsr4", "Upscaling > Upscaler: FSR4.1 LITE (with upscaler-taa; more GPU time than GAME TAA)"},
     {ST_G_SIZE, "upscaler-fsr4full", "Upscaling > Upscaler: FSR4.1 FULL (heavier quality pass)"},
     {ST_G_SIZE, "fsr4-skip-taa", "Upscaling > Game TAA under FSR4: SKIP (default)"},
     {ST_G_SIZE, "render-1080", "Upscaling > Render resolution: 1080p -> 1440p"},

@@ -1,8 +1,8 @@
 # FloridaPerf
 
-**Base PS5 · 120 Hz · 1440p · HDR ON** frame generation, FSR 4.1 upscaling, and performance payload for **GTA VI**.
+**Base PS5 · 120 Hz · 1440p · HDR ON** frame generation, upscaling, and performance payload for **GTA VI**.
 
-FloridaPerf targets **Base PS5** displays running at **120 Hz / 1440p HDR**. It combines **AMD FSR 3.1** frame generation with **FSR 4.1.2 LITE** upscaling (`1080p → 1440p`), simplified **PS5 Mode** / **Performance** graphics presets, **120 Hz** map and pause menus, clean **Share / Home** direct-flip handoff, and a lightweight HUD-aligned **FloridaPerf Stats** overlay inside a single resident always-listening payload (`floridaperf.elf`, process name `FloridaPerf`).
+FloridaPerf targets **Base PS5** displays running at **120 Hz / 1440p HDR**. It combines **AMD FSR 3.1** frame generation with the game's own **TAA** upscaling (`1080p → 1440p`; FSR 4.1.2 stays in the menu), simplified **PS5 Mode** / **Performance** graphics presets, **120 Hz** map and pause menus, clean **Share / Home** direct-flip handoff, and a lightweight HUD-aligned **FloridaPerf Stats** overlay inside a single resident always-listening payload (`floridaperf.elf`, process name `FloridaPerf`).
 
 ---
 
@@ -32,8 +32,8 @@ FloridaPerf targets **Base PS5** displays running at **120 Hz / 1440p HDR**. It 
 ### Built-in Presets & Graphics Modes
 | Preset | Mode | Graphics Mode | Upscaling & Notes |
 |---|---|---|---|
-| **`60FPS+ PERF`** *(default)* | `60FPS+` | `PERFORMANCE` | `1080p → 1440p` **FSR4.1 LITE**, `Game TAA: SKIP`, `LATE`, `HUD ALWAYS`, `70°C` fan, Story weather fix, Stats ON |
-| **`60FPS SMOOTH`** | `60FPS` | `PERFORMANCE` | `1080p → 1440p` **FSR4.1 LITE**, locked `30→60` pacing |
+| **`60FPS+ PERF`** *(default)* | `60FPS+` | `PERFORMANCE` | `1080p → 1440p` **GAME TAA**, `LATE`, `HUD ALWAYS`, `70°C` fan, Story weather fix, Stats ON |
+| **`60FPS SMOOTH`** | `60FPS` | `PERFORMANCE` | `1080p → 1440p` **GAME TAA**, locked `30→60` pacing |
 | **`60FPS PS5`** | `60FPS` | `PS5 MODE` | Native `1440p`, stock PS5 graphics settings |
 
 > **Graphics Modes** (`PERFORMANCE` vs `PS5 MODE`): `PS5 MODE` keeps stock PS5 settings; `PERFORMANCE` applies Base PS5 lowered shadow/effect settings (`patch-seriess` + `patch-lightgfx`) on next launch for higher frame headroom.
@@ -47,7 +47,8 @@ FloridaPerf targets **Base PS5** displays running at **120 Hz / 1440p HDR**. It 
 - **FSR 3.1 Frame Generation + MOTION 2x**:
   - Defaults to **FSR3 2x** (`60FPS+` unlocked base + 2x FG or `60FPS` locked 30→60), with a **MOTION 2x** fallback. One generated frame per real frame is the most any mode runs. No `Lossless.dll` / LSFG code paths.
   - Full **10-bit PQ HDR** pipeline across frame interpolation and sharpening (`RCAS`), with moving shadows and the road behind cars generated rather than held from a real frame, also when the base frame rate varies.
-- **FSR 4.1.2 LITE Upscaling (1080p → 1440p)**:
+- **FSR 4.1.2 LITE / FULL Upscaling (1080p → 1440p), optional**:
+  - Not the default: on a Base PS5 FULL took about 4 ms more GPU time a frame than GAME TAA, which also looked better.
   - Uses Base PS5 1440p-only memory tiering (`f5_tier_base_ps5`), skipping redundant game TAA under FSR4 (`fsr4-skip-taa`) and stabilizing `L3 + R3` Focus and vehicle-scan effects.
 - **Direct-Flip Share & Home Button Handoff**: Automatically restores native direct-flip when system UI is active (`Share` capture, `Home` switcher) or when switched to `OFF`, preventing stale generated-frame captures.
 - **120 Hz Paused & Map Menus**: Uncapped 120 Hz menu pacing (`menufps-120`) with reduced transition stutter when entering or leaving the map screen.

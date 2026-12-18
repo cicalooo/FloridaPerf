@@ -240,7 +240,7 @@ static void mp_builtin(int k, mp_preset &p)
     p.v[IT_MENUFPS] = 2; /* 120 */
     p.v[IT_GFXMODE] = GFX_PERF;
     p.v[IT_SKIPINTRO] = 1;
-    p.v[IT_UPSCALER] = G6_FSR4_F4 ? UPS_FSR4 : UPS_TAA;
+    p.v[IT_UPSCALER] = UPS_TAA; /* looked better than FSR4.1 on the console, and no chain to pay for (2026-12-18) */
     p.v[IT_F4TAA] = 1;
     p.v[IT_RENDER] = 1; /* 1080P */
     p.v[IT_ULKEEP] = 1;
@@ -325,9 +325,9 @@ static const char *mp_make_help(int shown, bool stock)
     if (shown >= 0)
         mp_summary(sum, sizeof(sum), g_mp[shown]);
     if (shown == 0)
-        snprintf(l1, sizeof(l1), "Default (120 Hz HDR): 60FPS+ Performance (1080p FSR4):");
+        snprintf(l1, sizeof(l1), "Default (120 Hz HDR): 60FPS+ Performance (1080p GAME TAA):");
     else if (shown == 1)
-        snprintf(l1, sizeof(l1), "Locked 60FPS Smoothness (1080p FSR4, 2 vblanks):");
+        snprintf(l1, sizeof(l1), "Locked 60FPS Smoothness (1080p GAME TAA, 2 vblanks):");
     else if (shown == 2)
         snprintf(l1, sizeof(l1), "Native 1440p PS5 graphics at locked 60FPS:");
     else if (shown >= MP_BUILTIN)

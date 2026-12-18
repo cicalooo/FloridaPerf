@@ -98,7 +98,7 @@ static int current_mm_mode(void) {
 #define BASE_1270 GP_MODEL_BASE, 0x12700000u
 
 int main(void) {
-    fresh("clean install defaults to 60FPS+ Performance (HDR ON, FSR3+FSR4, 120 Hz)");
+    fresh("clean install defaults to 60FPS+ Performance (HDR ON, FSR3 + GAME TAA, 120 Hz)");
     fg_cleanup();
     CHECK(!strstr(g_out, "cleanup:"), "no cleanup line when nothing was left");
     fg_profiles(BASE_1270);
@@ -106,7 +106,7 @@ int main(void) {
     CHECK(current_mm_mode() == MODE_60PLUS, "default profile maps to MODE_60PLUS");
     CHECK(has("ps5-fg-fsr3") && has("ps5-fg-hudalways") && has("ps5-fg-patch-120hz") &&
               has("ps5-fg-patch-fps-unlock") && has("ps5-fg-late") && has("ps5-fg-noadapt") &&
-              has("ps5-fg-upscaler-taa") && has("ps5-fg-upscaler-fsr4") && has("ps5-fg-render-1080") &&
+              has("ps5-fg-upscaler-taa") && !has("ps5-fg-upscaler-fsr4") && has("ps5-fg-render-1080") &&
               has("ps5-fg-patch-seriess") && has("ps5-fg-patch-lightgfx") && has("ps5-fg-patch-skipintro") &&
               has("ps5-fg-fan-70") && has("ps5-fg-patch-weather-story") && has("ps5-fg-stats"),
           "perf-60plus switches set (including fan-70, patch-weather-story, stats)");
@@ -150,8 +150,8 @@ int main(void) {
                   "ps5-60 uses PS5 Mode stock graphics");
         else
             CHECK(has("ps5-fg-patch-seriess") && has("ps5-fg-patch-lightgfx") && !has("ps5-fg-patch-lightgfx-off") &&
-                      has("ps5-fg-upscaler-taa") && has("ps5-fg-upscaler-fsr4"),
-                  "perf-60plus/smooth-60 use Performance graphics + FSR4 1080p");
+                      has("ps5-fg-upscaler-taa") && !has("ps5-fg-upscaler-fsr4"),
+                  "perf-60plus/smooth-60 use Performance graphics + GAME TAA 1080p");
     }
 
     fresh("mode round-trip across mm_on -> mm_mode");

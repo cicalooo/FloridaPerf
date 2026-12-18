@@ -62,8 +62,8 @@ hudalways                      ## HUD boxes (minimap, compass) always on, the mi
 #color-cinema                  ## Color & contrast: cinema
 
 ## Upscaling and render size
-upscaler-taa                   ## Upscaling > Upscaler: GAME TAA (default on non-FSR4 builds)
-upscaler-fsr4                  ## Upscaling > Upscaler: FSR4.1 LITE (Base PS5 default)
+upscaler-taa                   ## Upscaling > Upscaler: GAME TAA (default)
+#upscaler-fsr4                 ## Upscaling > Upscaler: FSR4.1 LITE (with upscaler-taa; more GPU time than GAME TAA)
 #upscaler-fsr4full             ## Upscaling > Upscaler: FSR4.1 FULL (heavier quality pass)
 fsr4-skip-taa                  ## Upscaling > Game TAA under FSR4: SKIP (default)
 render-1080                    ## Upscaling > Render resolution: 1080p -> 1440p
