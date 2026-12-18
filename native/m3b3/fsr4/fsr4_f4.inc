@@ -2049,6 +2049,11 @@ static bool f4_has_pair(int family, uint32_t lw, uint32_t lh, uint32_t ow, uint3
             return true;
     return false;
 }
+/* ... and can run it in this session: FSR4 was picked when the game launched, so its memory is reserved */
+static bool f4_can_run(int family, uint32_t lw, uint32_t lh, uint32_t ow, uint32_t oh)
+{
+    return ul_fsr4_at_launch() && f4_has_pair(family, lw, lh, ow, oh);
+}
 /* ... and the family's pairs into one output as one help line, from the table: "FSR4: 1080/1116/1188/1260p → 1440p."
  * (the render heights rising). F4g: one output a line - the output running (out_h 2160: 4K, anything else: 1440p) -
  * since all of them no longer fit the help's width, and the line then names only what can run at this output.
@@ -2334,7 +2339,7 @@ static bool f4q_diet_decide(VkDevice device, VmaAllocator allocator, uint64_t al
     else if (!pool)
         v = "SHORT: the driver refused a throw-away image while sizing the diet store - F4n's layout";
     else if (tier == F5_TIER_BOTH)
-        v = "BOTH: FSR4 1440p pairs and Frame gen together";
+        v = n1440 ? "BOTH: FSR4 1440p pairs and Frame gen together" : "Frame gen alone: FSR4 was not picked at launch";
     else if (tier == F5_TIER_BOTH_M8)
         v = "BOTH (margin 8): FSR4's margin 16 -> 8 MiB, FSR4 1440p pairs and Frame gen together";
     const int64_t kept = (int64_t)sum - (int64_t)*take - (int64_t)pool;
@@ -3546,6 +3551,7 @@ static void f4_defer(VkDevice device, VmaAllocator allocator, uint32_t qf)
         gs_up_start(sum); /* without Frame gen in the build: no baseline, the fuse stays off */
     }
 #endif
+    const bool fsr4 = ul_fsr4_at_launch(); /* not picked: nothing is reserved, the game keeps that memory */
     /* F4b: FSR4's memory NOW, while the kernel still has it (on the console every chain failed for memory when it was
      * asked for at the first pick, after the game's resets): one block for the largest chain - both its output-size
      * images, the recurrent state, the scratch buffer - plus the weights, the UBOs, the shared small images and a
@@ -3581,7 +3587,7 @@ static void f4_defer(VkDevice device, VmaAllocator allocator, uint32_t qf)
             all = (all + margin + 0x1fffffull) & ~0x1fffffull;
             if (n1440)
                 n1440 = (n1440 + margin + 0x1fffffull) & ~0x1fffffull;
-            g_f4q_diet = f4q_diet_decide(device, allocator, all, n1440, &diet_take);
+            g_f4q_diet = f4q_diet_decide(device, allocator, all, fsr4 ? n1440 : 0, &diet_take);
         }
         /* Base PS5 1440p-only: f4q_diet_decide reserves n1440, so 4K pairs stay left out while FG is asked */
         const bool fg_holds_4k = g_f4fg_asked;
@@ -3644,9 +3650,16 @@ static void f4_defer(VkDevice device, VmaAllocator allocator, uint32_t qf)
         pci.minBlockCount = 1; /* allocated here, never given back */
         pci.maxBlockCount = 1;
         g_f4.last_want = need;
-        if (r == VK_SUCCESS)
+        if (r == VK_SUCCESS && fsr4)
             r = vmaCreatePool(allocator, &pci, &g_f4.pool);
-        if (r != VK_SUCCESS)
+        if (!fsr4)
+        {
+            F4L("reservation: none - FSR4 was not picked when the game launched; %.1f MiB stay with the game, and a pick of "
+                "FSR4 starts it after a game restart\n",
+                (double)need / 1048576.0);
+            f4_mem_report("without FSR4's reservation", 0, true);
+        }
+        else if (r != VK_SUCCESS)
         {
             g_f4.pool = VK_NULL_HANDLE;
             F4L("reservation: %.1f MiB FAILED %d - FSR4 allocates when it is picked, as F4 did (and may fail the same way)\n",
@@ -3929,7 +3942,7 @@ static void f4_tick(void)
     int want = -1;
     if (!g_f4.dead && !have)
         want = g_f4.var; /* no upscaler call for a second (a pause, a loading screen, a reset): keep what is there */
-    else if (!g_f4.dead && __atomic_load_n(&g_ul_on, __ATOMIC_ACQUIRE))
+    else if (!g_f4.dead && ul_fsr4_at_launch() && __atomic_load_n(&g_ul_on, __ATOMIC_ACQUIRE))
         for (int v = 0; v < F4_NVAR; v++)
             if (K.lw == f4_var_tab[v].lw && K.lh == f4_var_tab[v].lh && K.ow == f4_var_tab[v].ow &&
                 K.oh == f4_var_tab[v].oh && !g_f4.failed[v] && !g_f4.left_out[v] &&

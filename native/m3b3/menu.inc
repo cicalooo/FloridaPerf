@@ -356,6 +356,7 @@ static int menu_render_launch_top(void);
 #if G6_FSR4_F4
 /* fsr4/fsr4_f4.inc (below in this file's unit): the chains there are, from its table */
 static bool f4_has_pair(int family, uint32_t lw, uint32_t lh, uint32_t ow, uint32_t oh);
+static bool f4_can_run(int family, uint32_t lw, uint32_t lh, uint32_t ow, uint32_t oh);
 static const char *f4_pairs_text(int family, uint32_t out_h);
 #if G6_FSR4_FG
 static int f4s_menu_state(void); /* fsr4/fsr4_f4s.inc: FSR3's state for the Generator row (F4S_MS_*) */
@@ -470,7 +471,7 @@ static void menu_ups_helps(int ups, bool greyed, const char **ups_help, const ch
 #if G6_FSR4_F4
         /* F4m: FSR4-SOLIZ / FSR4 at render = output run as native AA when the table has the pair */
         const bool naa = (ups == UPS_FSR4 || ups == UPS_FSR4FULL) &&
-                         f4_has_pair(ups == UPS_FSR4FULL ? 1 : 0, sz[0], sz[1], sz[2], sz[3]);
+                         f4_can_run(ups == UPS_FSR4FULL ? 1 : 0, sz[0], sz[1], sz[2], sz[3]);
 #else
         const bool naa = false;
 #endif
@@ -498,6 +499,13 @@ static void menu_ups_helps(int ups, bool greyed, const char **ups_help, const ch
     else if (st == 2)
         l1 = MENU_UPS_LIVE(ups) ? "Applies at the game’s next reset, or a restart."
                                 : "OFF applies at the game’s next reset, or a restart.";
+#if G6_FSR4_F4
+    else if ((ups == UPS_FSR4 || ups == UPS_FSR4FULL) && !ul_fsr4_at_launch())
+    {
+        l1 = "FSR4.1 starts after a game restart (its memory).";
+        l2_over = g_ival[IT_ULKEEP] == 1 ? "GAME TAA runs until then." : "Then pick it again: Keep after restart is OFF.";
+    }
+#endif
     else if (ups == UPS_FSR4 || ups == UPS_FSR4FULL)
     {
         /* fsr4/fsr4_f4.inc's chains, from its table; any other pair shows GAME TAA's picture */
@@ -572,7 +580,7 @@ static void menu_refresh(void)
     menu_ups_helps(g_ival[IT_UPSCALER], s.ups_greyed, &s.ups_help, &s.render_help);
     s.f4fg_now = __atomic_load_n(&g_f4fg_on, __ATOMIC_ACQUIRE);
 #if G6_FSR4_F4
-    s.rcas_f4 = g_ival[IT_UPSCALER] == UPS_FSR4 || g_ival[IT_UPSCALER] == UPS_FSR4FULL;
+    s.rcas_f4 = (g_ival[IT_UPSCALER] == UPS_FSR4 || g_ival[IT_UPSCALER] == UPS_FSR4FULL) && ul_fsr4_at_launch();
     s.f4s_gen = f4s_menu_state();
 #endif
     md_build_pages(s);

@@ -49,7 +49,8 @@ FloridaPerf targets **Base PS5** displays running at **120 Hz / 1440p HDR**. It 
   - Full **10-bit PQ HDR** pipeline across frame interpolation and sharpening (`RCAS`), with moving shadows and the road behind cars generated rather than held from a real frame, also when the base frame rate varies.
 - **FSR 4.1.2 LITE / FULL Upscaling (1080p → 1440p), optional**:
   - Not the default: on a Base PS5 FULL took about 4 ms more GPU time a frame than GAME TAA, which also looked better.
-  - Uses Base PS5 1440p-only memory tiering (`f5_tier_base_ps5`), skipping redundant game TAA under FSR4 (`fsr4-skip-taa`) and stabilizing `L3 + R3` Focus and vehicle-scan effects.
+  - Starts at a game launch only: pick it in the menu, then restart the game. Its 168 MiB are reserved only then; with GAME TAA or OFF at launch that memory stays with the game. LITE and FULL switch live once FSR4 runs.
+  - Keeps 1440p-output chains only, skipping redundant game TAA under FSR4 (`fsr4-skip-taa`) and stabilizing `L3 + R3` Focus and vehicle-scan effects.
 - **Direct-Flip Share & Home Button Handoff**: Automatically restores native direct-flip when system UI is active (`Share` capture, `Home` switcher) or when switched to `OFF`, preventing stale generated-frame captures.
 - **120 Hz Paused & Map Menus**: Uncapped 120 Hz menu pacing (`menufps-120`) with reduced transition stutter when entering or leaving the map screen.
 - **In-Game Menu & FloridaPerf Stats Overlay**:

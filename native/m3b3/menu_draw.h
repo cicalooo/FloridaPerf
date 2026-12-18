@@ -169,8 +169,8 @@ static const char *const MD_UPS_NAMES[UPS_COUNT] = {"OFF", "GAME TAA", "FSR4.1 L
 static const char *const MD_UPS_HELP[UPS_COUNT] = {
     "The game’s upscaler as shipped, nothing changed in it.\nEach launch starts here unless Keep after restart is ON.",
     "The game’s own TAA upscales from the render resolution\nbelow, until the game closes. OFF: native at once.",
-    "FSR4.1 LITE (fast student network) over GAME TAA.\nUnsupported resolution pairs fall back to GAME TAA.",
-    "FSR4.1 FULL (full FP16 network): higher GPU cost.\nSame pairs as FSR4.1 LITE; others use GAME TAA.",
+    "FSR4.1 LITE (fast student network) over GAME TAA.\nStarts at the next game launch: it needs memory.",
+    "FSR4.1 FULL (full FP16 network): higher GPU cost.\nStarts at the next game launch: it needs memory.",
     "PSSR, kept on this PS5 Pro (/data/ps5-fg-keep-pssr).\nShown only: it cannot be changed here."};
 /* a Pro's Upscaler row (IT_TAAMODE shown as "Upscaler"): PSSR 35% or GAME TAA, changed at the next launch */
 static const char *const MD_UPS_PRO_NEXT_HELP[2] = {

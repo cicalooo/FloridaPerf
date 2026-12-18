@@ -325,6 +325,21 @@ static void ul_hook_out(void)
          (unsigned long long)__atomic_load_n(&g_ul_s10_reset_calls, __ATOMIC_ACQUIRE));
 }
 
+/* FSR4 picked when the game launched: only then is its memory reserved (fsr4/fsr4_f4.inc f4_defer), so a pick made later
+ * waits for a restart. Read once, by whichever of ul_start_native (before it clears the picks) and f4_defer comes first */
+static bool ul_fsr4_at_launch(void)
+{
+    static int picked = -1;
+    int v = __atomic_load_n(&picked, __ATOMIC_ACQUIRE);
+    if (v < 0)
+    {
+        const int now = sw_on(UL_FLAG_TAA) && (sw_on("/data/ps5-fg-upscaler-fsr4") || sw_on("/data/ps5-fg-upscaler-fsr4full"));
+        if (__atomic_compare_exchange_n(&picked, &v, now, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            v = now;
+    }
+    return v != 0;
+}
+
 /* every launch starts native, as main: Upscaler OFF, output 1440p, the launch render, no hook. The switches are
  * cleared through the switch cache, so the menu shows OFF / 1440P too; the menu's thread (menu_install) and the
  * bring-up (ul_install) both call it, whichever comes first does it */
@@ -333,6 +348,7 @@ static void ul_start_native(void)
     static int done = 0;
     if (__atomic_exchange_n(&done, 1, __ATOMIC_ACQ_REL))
         return;
+    (void)ul_fsr4_at_launch(); /* before the picks are cleared below */
     if (sw_on(UL_FLAG_KEEP)) /* Keep after restart: the picks stay; ul_poll takes them once the renderer is up */
     {
         flog(UL_LOG, "upscale: Keep after restart ON: Upscaler %s, output %s, render %s from the last session\n",

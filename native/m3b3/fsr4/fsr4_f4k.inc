@@ -609,7 +609,7 @@ static void f4k_next_step(void)
             }
             else if (MENU_UPS_LIVE(g_ival[IT_UPSCALER]))
                 known = menu_ups_sizes(sz);
-            if (known && !f4_has_pair(pick == UPS_FSR4FULL ? 1 : 0, sz[0], sz[1], sz[2], sz[3]))
+            if (known && !f4_can_run(pick == UPS_FSR4FULL ? 1 : 0, sz[0], sz[1], sz[2], sz[3]))
             {
                 F4L("F4k: step %d/%d %s: no chain for %ux%u -> %ux%u - skipped\n", g_f4k.step + 1, g_f4k.npicks,
                     f4k_ups_key(pick), sz[0], sz[1], sz[2], sz[3]);
@@ -689,8 +689,8 @@ static void f4k_arm(bool rswitch)
         f4k_rdim(2, &w7, &h7);
         if (lt < 0)
             return f4k_refuse(which, "no Render row at this launch");
-        if (!f4_has_pair(0, bw, bh, sz[2], sz[3]) || !f4_has_pair(0, w7, h7, sz[2], sz[3]))
-            return f4k_refuse(which, "no FSR4-SOLIZ chain at the launch render or 720p");
+        if (!f4_can_run(0, bw, bh, sz[2], sz[3]) || !f4_can_run(0, w7, h7, sz[2], sz[3]))
+            return f4k_refuse(which, "no FSR4-SOLIZ chain at the launch render or 720p, or FSR4 was not picked when the game launched");
     }
     const uint64_t t0 = tsc();
     f4_mem_report("F4k: before the staging buffer", g_buf_bytes, true);
@@ -797,7 +797,7 @@ static void f4k_arm(bool rswitch)
                 const int u = k_order[i];
                 if (u == UPS_TAA && r == 2 && !g_f4k.out4k) /* s8.84: at 4K, GAME TAA 720 -> 4K as the baseline */
                     continue;
-                if (u != UPS_TAA && !f4_has_pair(u == UPS_FSR4FULL ? 1 : 0, rw, rh, sz[2], sz[3]))
+                if (u != UPS_TAA && !f4_can_run(u == UPS_FSR4FULL ? 1 : 0, rw, rh, sz[2], sz[3]))
                 {
                     f4_cat(nochain, sizeof(nochain), &cl, "%s%s-%u", cl ? "," : "", f4k_ups_key(u), rh);
                     continue;
