@@ -338,7 +338,7 @@ def main():
     sys.exit(1 if fail else 0)
 
 
-# scene -> region -> (err, repeat %): the resolve of 2026-12-18 plus a margin. 1f10130's fails 11 of them, 4e6740c's the
+# scene -> region -> (err, repeat %): the resolve of 2026-12-18 plus a margin. 7981759's fails 11 of them, 209b382's the
 # car's body beside its tyres. (body: hardly any of its pixels move, so its repeat says nothing.)
 LIMITS = {
     "drive 40 fps steady": {"rear": (3.7, 4.8), "shadow": (7.8, 6.5), "road": (5.6, 4.0)},
