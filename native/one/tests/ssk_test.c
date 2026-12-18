@@ -89,9 +89,10 @@ static uint8_t run(uint64_t rax_in, uint64_t mgr, uint8_t *blk) {
                      "mov %[mgr], %%rbx\n\t"
                      "call *%[fn]\n\t"
                      "mov %%r13, %%rsp\n\t"
-                     : "+a"(rax)
-                     : [blk] "r"(blk), [mgr] "r"(mgr), [fn] "r"(fn)
-                     : "rbx", "r12", "r13", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "memory", "cc");
+                     /* in registers the call clobbers anyway: with a frame pointer too few others are left */
+                     : "+a"(rax), [blk] "+D"(blk), [mgr] "+S"(mgr), [fn] "+d"(fn)
+                     :
+                     : "rbx", "r12", "r13", "rcx", "r8", "r9", "r10", "r11", "memory", "cc");
     return (uint8_t)rax;
 }
 
