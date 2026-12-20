@@ -188,49 +188,48 @@ vec4 rawB(ivec2 p)
 
 vec3 luma_w() { return is_10bit() ? vec3(0.2627, 0.6780, 0.0593) : vec3(0.299, 0.587, 0.114); }
 
+ivec2 to_m720(vec2 pos4K, ivec2 hiM)
+{
+    return clamp(ivec2(pos4K * (1.0 / S_MV)), ivec2(0), hiM);
+}
+
 /* TEST 5S (from Aznracer's PR #145; car_road() / car_relight() below): the car's own shadow on the road with one warp -
  * that warp's road (it moves with the road's motion) at the real frames' brightness here (the shadow stays where the
  * car is). Instead of the real frames here, whose road stood still inside the shadow: a road joint torn at its edge, the
- * shadow "pulling away". lit_still: how screen-still the lighting at o is - the two real frames' local brightness (o
- * and 4 points 10 px away) the same: the player's car's own shadow, which stays put on the screen while the road under
- * it moves. 1 = still, 0 = it moves (tree shadows on the road, texture at speed). */
-float lit_still(ivec2 o, ivec2 hiPx)
+ * shadow "pulling away".
+ * base re-lit to the real frames' brightness around o: 9 points (o, 4 at 28 px, 4 diagonal at 20 px: wider than the
+ * asphalt's grain near the camera, which a narrow mean takes for light); additive shift in 10-bit PQ HDR (ratios in PQ blow out
+ * highlights and crush shadows), clamped ratio in SDR.
+ * Only as far as the light at o is screen-still: the same 9 points' means in A and in B differ by less than the re-light
+ * would change. Against a fixed limit (until 2026-12-20) the asphalt's own grain passing under o counted as moving light:
+ * a quarter to two thirds of the wrong light stayed, pixel by pixel. Tree shadows move with the road: not still. */
+vec3 relight(vec3 base, ivec2 o, float t, float wB, vec2 m, vec2 qA, vec2 qB, vec2 invFsz, ivec2 hiPx, ivec2 hiM)
 {
     const vec3 Y = luma_w();
-    float la = 0.0, lb = 0.0;
-    for (int k = 0; k < 5; k++)
+    const float onCar = 0.20 * dot(m, m);
+    float la = 0.0, lb = 0.0, lw = 0.0, n = 0.0;
+    for (int k = 0; k < 9; k++)
     {
-        ivec2 d = ivec2(k == 1 ? 10 : (k == 2 ? -10 : 0), k == 3 ? 10 : (k == 4 ? -10 : 0));
-        ivec2 q = clamp(o + d, ivec2(0), hiPx);
+        vec2 d = k == 8 ? vec2(0.0)
+                        : (k < 4 ? vec2(k == 0 ? 28.0 : (k == 1 ? -28.0 : 0.0), k == 2 ? 28.0 : (k == 3 ? -28.0 : 0.0))
+                                 : vec2((k & 1) == 0 ? 20.0 : -20.0, k < 6 ? 20.0 : -20.0));
+        /* a point on the car (it stays on the screen while o moves) tells nothing about the road's light */
+        if (dot(texelFetch(dmCurr, to_m720(vec2(o) + d, hiM), 0).xy, m) < onCar ||
+            dot((wB > 0.0 ? texelFetch(dmCurr, to_m720(qB + d, hiM), 0) : texelFetch(dmPrev, to_m720(qA + d, hiM), 0)).xy, m) < onCar)
+            continue;
+        ivec2 q = clamp(o + ivec2(d), ivec2(0), hiPx);
+        n += 1.0;
         la += dot(fetch_col(frameA, q, hiPx).rgb, Y);
         lb += dot(fetch_colB(q, hiPx).rgb, Y);
-    }
-    if (is_10bit())
-        return 1.0 - smoothstep(3.5, 9.0, abs(la - lb) * 0.2);
-    return 1.0 - smoothstep(0.06, 0.14, abs(la - lb) / (max(la, lb) + 40.0));
-}
-
-/* base re-lit to the real frames' brightness around o: 9 points (o, 4 at 6 px, 4 diagonal at 4 px - with 4 the ratio
- * from moving road texture shimmered under the car's rear); additive shift in 10-bit PQ HDR (ratios in PQ blow out
- * highlights and crush shadows), clamped ratio in SDR */
-vec3 shade_mix(vec3 base, ivec2 o, vec3 u0, float t, float wB, vec2 qA, vec2 qB, vec2 invFsz, ivec2 hiPx)
-{
-    const vec3 Y = luma_w();
-    float lu = dot(u0, Y), lw = dot(base, Y);
-    for (int k = 0; k < 8; k++)
-    {
-        vec2 d = k < 4 ? vec2(k == 0 ? 6.0 : (k == 1 ? -6.0 : 0.0), k == 2 ? 6.0 : (k == 3 ? -6.0 : 0.0))
-                       : vec2((k & 1) == 0 ? 4.0 : -4.0, k < 6 ? 4.0 : -4.0);
-        ivec2 q = clamp(o + ivec2(d), ivec2(0), hiPx);
-        lu += dot(mix(fetch_col(frameA, q, hiPx).rgb, fetch_colB(q, hiPx).rgb, t), Y);
         lw += dot(mix(sample_col(frameA, qA + d, invFsz, hiPx).rgb, sample_colB(qB + d, invFsz, hiPx).rgb, wB), Y);
     }
-    if (is_10bit())
-    {
-        float shift = clamp((lu - lw) * (1.0 / 9.0), -40.0, 40.0);
-        return clamp(base + vec3(shift), vec3(0.0), vec3(255.0));
-    }
-    return clamp(base * clamp((lu + 10.0) / (lw + 10.0), 0.35, 2.5), vec3(0.0), vec3(255.0));
+    if (n < 3.0)
+        return base;
+    const float lu = mix(la, lb, t);
+    const float still = (1.0 - smoothstep(0.5, 1.0, abs(la - lb) / max(abs(lu - lw), 1.0))) * smoothstep(6.0, 12.0, abs(lu - lw) / n);
+    const vec3 lit = is_10bit() ? base + vec3(clamp((lu - lw) / n, -80.0, 80.0))
+                                : base * clamp((lu + 10.0) / (lw + 10.0), 0.35, 2.5);
+    return mix(base, clamp(lit, vec3(0.0), vec3(255.0)), still);
 }
 
 // 2D-structured static UI detector for 10-bit HDR: requires BOTH horizontal AND vertical static contrast
@@ -383,11 +382,6 @@ bool like_near(sampler2D s, vec4 c, ivec2 q, ivec2 hi, float thr)
 /* the bar's fixed line (rows 65..76): see-through, so a sample from its rows carries its veil */
 bool on_compass_line(ivec2 q) { return q.y >= 64 && q.y < 78 && q.x >= 1340 && q.x < 2500; }
 
-ivec2 to_m720(vec2 pos4K, ivec2 hiM)
-{
-    return clamp(ivec2(pos4K * (1.0 / S_MV)), ivec2(0), hiM);
-}
-
 /* the 4 field texels beside rm (+-1 at any field size: the top of this file) */
 float max_cardinal_prev(ivec2 rm, float nCenter, ivec2 hiM)
 {
@@ -439,7 +433,7 @@ bool shadow_edge() { return (pc.flags & 2097152u) != 0u; }
  *  bit 27 shadow_hold() (fsr3-noshadowhold): MOTION's shadow hold (mvfg.comp r17 / r18) in this resolve;
  *  bit 28 car_relight() (fsr3-nocarrelight): the re-light of the blend in the box around the car - in a car only;
  *  bit 29 car_road() (fsr3-nocarroad): the road behind the car at speed (holes with both frames' own motion, B allowed
- *         there, B's samples on the car thrown out) and the one-warp bands re-lit (shade_mix) - never 5R's exit band.
+ *         there, B's samples on the car thrown out) and the one-warp bands re-lit (relight) - never 5R's exit band.
  * (#145's bit 30, hud_panels() - the phone / stats panels, the compass bar, box sources - is not ported: F6e) */
 bool shadow_hold() { return (pc.flags & 134217728u) != 0u; }
 bool car_relight() { return (pc.flags & 268435456u) != 0u; }
@@ -1186,7 +1180,7 @@ void main()
 
     vec3 outRgb;
     float shadeK = 1.0;  /* TEST 5S car_road(): how much of the re-lit colour (the bottom band's fade at its sides) */
-    float shadeW = -1.0; /* TEST 5S: >= 0: the branch's warp re-lit by shade_mix below (B's weight; 0 = A only) */
+    float shadeW = -1.0; /* TEST 5S: >= 0: the branch's warp re-lit by relight() below (B's weight; 0 = A only) */
     int shSrc = -1; /* shadow_move(): the warped ground in outRgb came from 0 = A at qA, 1 = B at qB, 2 = both mixed */
     if (hudBoth || (panelA && panelB))
     {
@@ -1408,7 +1402,7 @@ void main()
      * brightness below. car_relight(): the blend around the car (the rear wing's shadow beside the car moves with the
      * car, the road under it with the world: shown twice, half dark), only in a car and only where the blend's
      * brightness differs from the real frames' at o. Every re-light only as far as the lighting at o is screen-still
-     * (lit_still): shadows that move with the road are never re-lit from the real frames. */
+     * (relight): shadows that move with the road are never re-lit from the real frames. */
     if (car_road() && shadeW < 0.0 && (dbg == 6 || dbg == 8) && m2 > 16.0 && zP < 30.0 && !(exitX && hole))
         shadeW = dbg == 6 ? 0.0 : 1.0;
     if (car_relight() && shadeW < 0.0 && dbg == 2 && m2 > 4.0 && zP < 30.0 && o.y > int(pc.h) * 2 / 5 &&
@@ -1416,9 +1410,7 @@ void main()
         shadeW = t;
     if (shadeW >= 0.0)
     {
-        float k = shadeK * lit_still(o, hiPx);
-        if (k > 0.0)
-            outRgb = mix(outRgb, shade_mix(outRgb, o, u0, t, shadeW, qA, qB, invFsz, hiPx), k);
+        outRgb = mix(outRgb, relight(outRgb, o, t, shadeW, mGame, qA, qB, invFsz, hiPx, hiM), shadeK);
     }
 
     /* TEST 5R (MOTION's TEST 5Q5 + 5Q3): the exit band's brightness matched and its seam feathered. The band is A's
