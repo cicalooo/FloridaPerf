@@ -295,15 +295,20 @@ Each part is on by default; its switch turns it off live, on both stores (the di
 | 22 / 23 | the exit band at speed carried past the edge with B's own gradient (TEST 5O3, e072fcc) / its debug tint | `/data/ps5-fg-noexitfix` / `/data/ps5-fg-exitdebug` (MOTION too) |
 | 24 / 25 / 26 | B's 4 px edge tolerance / the band's seam feather + brightness match / the match alone (TEST 5R, c8398e4) | `/data/ps5-fg-noedgetol` / `-noseamfeather` / `-nobandgain` (MOTION too) |
 | 27 | MOTION's shadow hold (r17 / r18) in this resolve (PR #145 via 02a1aaf) | `/data/ps5-fg-fsr3-noshadowhold` |
-| 28 | the blend re-lit around the car, in a car only (PR #145) | `/data/ps5-fg-fsr3-nocarrelight` |
+| 28 | the warped road near the camera at its shadows' light, `shadow_light()` (2026-12-21; was the blend re-lit around the car, PR #145) | `/data/ps5-fg-fsr3-nocarrelight` |
 | 29 | the road behind the car at speed, the one-warp bands re-lit (PR #145) | `/data/ps5-fg-fsr3-nocarroad` |
 
-**The car's shadow (2026-12-20).** Bits 28 / 29 re-light a warped road sample from the real frames' own brightness at that
-place, because the shadow stays with the car and is not in the motion vectors. `relight()` decides how far that light is
-still from means over 9 points up to 28 px out (points on the car left out), measured against the size of the correction:
-single pixels were fooled by the asphalt's grain. It also covers a shadow's edge where both frames have the road, and the
-exit band at the bottom. `run_fi_quality_test.sh` has the scenes ("front camera", "shadow ends above the bottom").
-`/data/ps5-fg-fsr3-nocarroad` turns it off live.
+**Shadows on the road (2026-12-21).** The motion vectors move the road; a car's shadow moves with the car, so a warped
+road sample brings the wrong light. `shadow_light()` (bits 28 + 29) re-lights every warped road sample near the camera,
+whichever branch drew it, by the light it lacks against the real frames at that place, as far as that light is still.
+Light is a mean of 9 bilinear taps up to 28 px out, taps on a car left out: 8 or 16 px took the asphalt's grain for light.
+Each sample is re-lit on its own, then the blend / snap ramp decides. No pixel within that reach of a HUD mask is re-lit.
+On the console the 2026-12-20 version (the sample with the nearer light chosen) erased the own car's shadow on generated
+frames at speed, left a piece of the bumper's underside on the road, and drew a light halo in blocks around the phone
+message. LPZ's XRS ("the shadow inherits the vector") also tries the motion of the picture's flow and of the nearest car;
+here that changed no scene, so it is left out. Scenes: "front camera", "shadow ends above the bottom", "hud panel by the
+shadow" (with a UI mask: `ui.bits`), "bike", "passing car shadow". `/data/ps5-fg-fsr3-nocarrelight` turns
+`shadow_light()` off live, `/data/ps5-fg-fsr3-nocarroad` all of TEST 5S's road rules.
 
 Not ported: #145's HUD panel rules (upstream bit 30 `hud_panels()`, the stats panel's grid in tag 227), opt-in upstream
 since TEST 5U. The SW HDR resolve (pass 16) is built the first time a block needs it, as upstream does; if that build

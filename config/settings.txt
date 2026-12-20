@@ -171,7 +171,7 @@ fan-70                         ## F5f: Fan 70 C - the fan spins up from 70 C (he
 #fsr3-nofillfix                ## FSR3: the old hole fill, without the car bumper fix (live; the fix is on by default)
 #drivelog                      ## MOTION: the shadow hold's travel cue written to the worker log every 60 blocks (TEST 5V; live)
 #fsr3-noshadowhold             ## FSR3: without MOTION's shadow hold (TEST 5S, PR #145; live)
-#fsr3-nocarrelight             ## FSR3: without the re-light around the car (TEST 5S, PR #145; live)
+#fsr3-nocarrelight             ## FSR3: without the road's re-light at its shadows' light (live)
 #fsr3-nocarroad                ## FSR3: without the road-behind-the-car fill and re-lit one-warp bands (PR #145; live)
 #fsr3-hw10                     ## F7a: FSR3's 10-bit resolve reads the game's frame through the hardware's 2_10_10_10 view (pass 25; live)
 #uimo-full                     ## FSR3's UI motion searches every tile again, as before F7b (live; the early-out: 0.43 -> 0.09 ms)

@@ -1,8 +1,8 @@
 // replay.cpp - run the console's FSR3 game-vector frame generation (native/m3b3/fsr3/: fi_mv_prep, fi_mv_scatter_keys,
 // fi_mv_scatter_write, fi_resolve) on the PC, on a captured A/B pair (the replay capture, /data/ps5-fg-replay), with
 // Mesa's CPU Vulkan driver (lavapipe) in Docker. Same SPIR-V source, same pass order and push constants as fsr3.inc's
-// active block for gens 1 (t = 0.5), with optical flow off (flag 256: OF fusion is ~0.4 % of the pixels) and no HUD /
-// UI masks (they need MOTION's HUD passes; the world is what this is for).
+// active block for gens 1 (t = 0.5), with optical flow off (flag 256: OF fusion is ~0.4 % of the pixels). No HUD passes;
+// an optional in-dir/ui.bits (3840x2160 bits, 120 words a row) is both frames' exact UI mask (with flag 1000).
 //
 // usage: replay <in-dir> <spv-dir> <out.raw> <flags-or (hex)> [<flags-and-not (hex)>]
 //   in-dir: A.words B.words (3840x2160 uint32, linear: RGBA8 or 2:10:10:10 PQ words), A.mv B.mv (rw x rh half2),
@@ -454,6 +454,19 @@ int main(int argc, char **argv)
     Buf keys = make_buf((size_t)2 * MN * 4), tags = make_buf(256 * 4), masks = make_buf((size_t)8 << 20);
 
     const uint32_t a = (uint32_t)seqA, b = a + 1u;
+    /* optional: one UI mask for A and B (3840x2160 bits, 120 words a row: the shader's layout); with flag 4096 the
+     * resolve takes it as the exact masks of both frames */
+    if (FILE *ui_f = fopen((in + "/ui.bits").c_str(), "rb"))
+    {
+        fclose(ui_f);
+        const size_t n = (size_t)(W4 / 32) * H4 * 4;
+        std::vector<char> u = read_file(in + "/ui.bits", n);
+        for (uint32_t fr : {a, b})
+        {
+            memcpy((char *)masks.p + (size_t)(fr % 3) * 2 * n, u.data(), n);
+            ((uint32_t *)tags.p)[16 + fr % 3] = fr;
+        }
+    }
     VkDescriptorSet sPrepA = make_set(prep, {{&mvA}, {&dpA}, {&dm[a % 3]}, {&lvlA}, {&lvlB}, {nullptr, &keys}, {nullptr, &tags}});
     VkDescriptorSet sPrepB = make_set(prep, {{&mvB}, {&dpB}, {&dm[b % 3]}, {&lvlA}, {&lvlB}, {nullptr, &keys}, {nullptr, &tags}});
     VkDescriptorSet sKeys = make_set(skeys, {{&dm[b % 3]}, {nullptr, &keys}});

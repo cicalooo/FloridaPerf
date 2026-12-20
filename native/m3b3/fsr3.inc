@@ -110,7 +110,7 @@ static bool g_fsr3_fillfix_said = false;
 static volatile bool g_fsr3_stilltext = true;
 /* F6e (upstream 02a1aaf, Swordpdf: Aznracer's PR #145 on TEST 5R): fi_resolve bits 27..29, each on by default and turned
  * off live by its switch - /data/ps5-fg-fsr3-noshadowhold (MOTION's r17 / r18 in this resolve), /data/ps5-fg-fsr3-
- * nocarrelight (the blend re-lit around the car, in a car only), /data/ps5-fg-fsr3-nocarroad (the road behind the car
+ * nocarrelight (the road near the camera at its shadows' light; 2026-12-21), /data/ps5-fg-fsr3-nocarroad (the road behind the car
  * at speed, the one-warp bands re-lit). #145's bit 30 (the HUD panel rules) is not ported. Start true, as the bumper
  * fix: the diet store records before its first poll; fsr3_poll_5s logs their state once, then each change */
 static volatile bool g_fsr3_shold = true, g_fsr3_crl = true, g_fsr3_croad = true;
@@ -1033,7 +1033,7 @@ static void fsr3_poll_5s(void)
 {
     static const struct { volatile bool *on; const char *sw, *what; } k5s[3] = {
         {&g_fsr3_shold, "/data/ps5-fg-fsr3-noshadowhold", "shadow hold (MOTION's r17 / r18)"},
-        {&g_fsr3_crl, "/data/ps5-fg-fsr3-nocarrelight", "re-light around the car (in a car only)"},
+        {&g_fsr3_crl, "/data/ps5-fg-fsr3-nocarrelight", "the road at its shadows' light (shadow_light)"},
         {&g_fsr3_croad, "/data/ps5-fg-fsr3-nocarroad", "road behind the car + one-warp bands re-lit"}};
     for (int i = 0; i < 3; ++i)
     {

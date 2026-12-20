@@ -52,10 +52,11 @@ def soft(x, lo, hi, w):
 
 class Scene:
     """camz / cars: positions as functions of time. cars: car()'s dicts, z(t) ahead of the camera. dark: how much a car's
-    shadow takes off the road; front: how far it reaches towards the camera, m"""
+    shadow takes off the road; front: how far it reaches towards the camera, m; panel: a HUD panel (x0, y0, x1, y1, 4K px), still on the
+    screen, with its UI mask"""
 
-    def __init__(self, camz, cars, trees=True, dark=34.0, front=1.1):
-        self.camz, self.cars, self.trees, self.dark, self.front = camz, cars, trees, dark, front
+    def __init__(self, camz, cars, trees=True, dark=34.0, front=1.1, panel=None):
+        self.camz, self.cars, self.trees, self.dark, self.front, self.panel = camz, cars, trees, dark, front, panel
 
     def render(self, t, w=W, h=H):
         """rgb (h, w, 3) in 0..255, depth in m, owner (-1 sky, 0 ground, 1.. cars), shadow (0..1 car shadow)"""
@@ -82,7 +83,7 @@ class Scene:
         contact = np.zeros((h, w), np.float32)
         for c in self.cars:
             zc = c["z"](t)
-            s = soft(gx, c["x0"] - 0.35, c["x1"] + 0.45, 0.10) * soft(z, zc - self.front, zc + 4.6, 0.12)
+            s = soft(gx, c["x0"] - c["sx"][0], c["x1"] + c["sx"][1], 0.10) * soft(z, zc - self.front, zc + 4.6, 0.12)
             shadow = np.maximum(shadow, np.where(ground, s, 0))
             if c["tyres"]:  # darker where each tyre stands
                 for a, b in tyre_x(c):
@@ -117,7 +118,15 @@ class Scene:
             z = np.where(m, zc, z)
             own = np.where(m, i + 1, own)
             shadow = np.where(m, 0, shadow)
+        if self.panel is not None:
+            rgb = np.where(self.ui(w, h)[..., None], np.float32([196.0, 198.0, 206.0]), rgb)
         return np.clip(rgb, 0, 255), z, own, shadow
+
+    def ui(self, w=W, h=H):
+        k = W / w
+        x0, y0, x1, y1 = (v / k for v in self.panel)
+        xs, ys = np.arange(w)[None, :] + 0.5, np.arange(h)[:, None] + 0.5
+        return (xs > x0) & (xs < x1) & (ys > y0) & (ys < y1)
 
     def motion(self, t, tprev):
         """render-size motion (where each pixel was at tprev, minus where it is), in render px, and depth"""
@@ -234,9 +243,10 @@ def same3(a, b):
     return ~grow(n, 1)
 
 
-def car(x0, x1, z, col, y0=0.22, y1=1.42, tyres=False, bob=lambda t: 0.0):
-    """tyres: stand on the road under the body, with their own contact shadow; bob(t): the body's height, m"""
-    return dict(x0=x0, x1=x1, y0=y0, y1=y1, z=z, col=col, tyres=tyres, bob=bob)
+def car(x0, x1, z, col, y0=0.22, y1=1.42, tyres=False, bob=lambda t: 0.0, sx=(0.35, 0.45)):
+    """tyres: stand on the road under the body, with their own contact shadow; bob(t): the body's height, m; sx: how far
+    the shadow reaches past the body's left / right, m"""
+    return dict(x0=x0, x1=x1, y0=y0, y1=y1, z=z, col=col, tyres=tyres, bob=bob, sx=sx)
 
 
 def tyre_x(c):
@@ -276,6 +286,15 @@ def scenes():
     out["shadow ends above the bottom"] = (own_shadow(36.0, 34.0, front=1.35), 1 / 40, 1 / 40, None)
     out["shadow ends above the bottom, sun"] = (own_shadow(30.0, 34.0, front=1.45, cls=SunScene), 1 / 34, 1 / 34, None)
     out["dusk tree shadows"] = (own_shadow(26.0, 22.0, trees=True), 1 / 40, 1 / 40, None)
+    # the phone's message beside the own car's shadow (2026-12-21: a light halo in blocks around it)
+    out["hud panel by the shadow"] = (Scene(lambda t: 100.0 + 26.0 * t, [car(-0.95, 0.95, lambda t: 4.6, 74.0, y0=0.27)],
+                                            False, 34.0, 1.35, panel=(2300.0, 1640.0, 2900.0, 1980.0)), 1 / 31, 1 / 31, None)
+    # a bike: a narrow shadow, broken by a re-light wider than it (2026-12-21)
+    out["bike"] = (Scene(lambda t: 100.0 + 20.0 * t, [car(-0.25, 0.25, lambda t: 4.6, 60.0, y0=0.30, y1=1.60, sx=(0.05, 0.25))],
+                         False, 34.0, 1.1), 1 / 31, 1 / 31, None)
+    # a car passing close by: its shadow moves with it, not with the road
+    out["passing car shadow"] = (Scene(lambda t: 100.0 + 26.0 * t, [car(1.6, 3.4, lambda t: 7.0 - 9.0 * t, 92.0, y0=0.27)],
+                                       False, 34.0, 1.1), 1 / 31, 1 / 31, None)
     px = 64.0
     of = np.zeros((34, 60, 2), np.float16)
     of[14:19, 21:37, 0] = -px / 8.0  # the flow the pyramid finds on the sliding shadow: 270p px, B's place -> A's
@@ -300,11 +319,16 @@ def render_inputs(d, sc, dtp, dt, of):
         os.remove(f"{d}/of.half2")
     if of is not None:
         of.astype(np.float16).tofile(f"{d}/of.half2")
+    if os.path.exists(f"{d}/ui.bits"):
+        os.remove(f"{d}/ui.bits")
+    if sc.panel is not None:
+        np.packbits(sc.ui(), axis=1, bitorder="little").tofile(f"{d}/ui.bits")
     truth, z, own, sh = sc.render(dt / 2)
     return pics, rgb10(words10(truth)), z, own, sh
 
 
 def generate(replay, spv, d, of, extra=0, out="gen.raw"):
+    extra |= 0x1000 if os.path.exists(f"{d}/ui.bits") else 0  # the exact UI masks
     r = subprocess.run([replay, d, spv, f"{d}/{out}", f"{FLAGS | extra:x}", "100" if of is not None else "0"],
                        capture_output=True, text=True)
     if r.returncode:
@@ -321,6 +345,10 @@ def regions(sc, own, sh, z):
     near = grow(np.isin(own, cars), 70) & rest
     shd = grow((sh > 0.02) & (sh < 0.98), 24) & rest
     out = {"rear": near, "shadow": shd, "road": rest & ~near & ~shd & (z < 60)}
+    if sc.panel is not None:  # the road beside the panel: a halo of the panel's light
+        ui = sc.ui()
+        out = {k: v & ~ui for k, v in out.items()}
+        out["ui ring"] = grow(ui, 48) & ~ui & rest
     if isinstance(sc, NightScene):
         out["lights"] = sc.lit
     if sc.cars[0]["tyres"]:  # the own car's lower edge, both sides of it: the road there, the car there
@@ -343,7 +371,7 @@ def measure(pics, truth, gen, regs, light=None):
         m, depth = light
         bad = np.abs(mean13((g - truth).mean(-1), m)) > 0.4 * depth
         low = m & (np.arange(H)[:, None] > H - 260)
-        res["light"] = (float(bad[m].mean()) * 100.0, float(bad[low].mean()) * 100.0)
+        res["light"] = (float(bad[m].mean()) * 100.0, float(bad[low].mean()) * 100.0 if low.any() else 0.0)
     return res
 
 
@@ -357,7 +385,8 @@ def main():
         regs = regions(sc, own, sh, z)
         light = None
         if len(sc.cars) == 1:
-            light = (grow(sh > 0.02, 160) & (own == 0) & (z < 12), sc.dark * (1.55 if isinstance(sc, SunScene) else 1.0))
+            near = grow(sh > 0.02, 160) & (own == 0) & (z < 12) & ~(sc.ui() if sc.panel is not None else np.zeros_like(sh, bool))
+            light = (near, sc.dark * (1.55 if isinstance(sc, SunScene) else 1.0))
         print(name)
         for spv in spv_dirs:
             m = measure(pics, truth, generate(replay, spv, d, of), regs, light)
@@ -376,7 +405,7 @@ def main():
 
 
 # scene -> region -> (err, repeat %): the resolve of 2026-12-18 plus a margin. 7981759's fails 11 of them, 209b382's the
-# car's body beside its tyres, 7b073b6's the light in every "front camera" and "ends above" scene. (body: hardly any of its pixels move, so its repeat says nothing.)
+# car's body beside its tyres, 7b073b6's the light in every "front camera" and "ends above" scene, 99d7d58's the ui ring (the HUD panel's halo). (body: hardly any of its pixels move, so its repeat says nothing.)
 LIMITS = {
     "drive 40 fps steady": {"rear": (3.7, 4.8), "shadow": (7.8, 6.5), "road": (5.6, 4.0)},
     "drive base 55 -> 38": {"rear": (3.7, 5.4), "shadow": (8.2, 6.5), "road": (6.0, 4.0)},
@@ -397,6 +426,10 @@ LIMITS = {
     "shadow ends above the bottom": {"rear": (3.2, 2.4), "shadow": (8.9, 4.3), "road": (5.6, 2.3), "light": (11.5, 23.8)},
     "shadow ends above the bottom, sun": {"rear": (5.1, 1.9), "shadow": (13.4, 2.4), "road": (8.5, 1.4), "light": (11.0, 22.2)},
     "dusk tree shadows": {"rear": (2.3, 3.1), "shadow": (6.3, 2.9), "road": (3.7, 1.6), "light": (14.0, 32.6)},
+    "hud panel by the shadow": {"rear": (3.4, 5.2), "shadow": (9.3, 9.0), "road": (5.3, 5.6), "ui ring": (10.7, 3.5),
+                                "light": (13.2, 27.7)},
+    "bike": {"rear": (1.9, 2.3), "shadow": (5.6, 1.7), "road": (3.4, 1.4), "light": (3.1, 9.9)},
+    "passing car shadow": {"rear": (2.0, 1.0), "shadow": (8.1, 1.4), "road": (5.0, 2.0), "light": (4.1, 1.0)},
     "still camera, moving shadow": {"shadow": (0.7, 2.0), "road": (0.1, 1.0)},
 }
 
