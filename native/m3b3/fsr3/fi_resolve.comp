@@ -202,12 +202,15 @@ ivec2 to_m720(vec2 pos4K, ivec2 hiM)
  * highlights and crush shadows), clamped ratio in SDR.
  * Only as far as the light at o is screen-still: the same 9 points' means in A and in B differ by less than the re-light
  * would change. Against a fixed limit (until 2026-12-20) the asphalt's own grain passing under o counted as moving light:
- * a quarter to two thirds of the wrong light stayed, pixel by pixel. Tree shadows move with the road: not still. */
-vec3 relight(vec3 base, ivec2 o, float t, float wB, vec2 m, vec2 qA, vec2 qB, vec2 invFsz, ivec2 hiPx, ivec2 hiM)
+ * a quarter to two thirds of the wrong light stayed, pixel by pixel. Tree shadows move with the road: not still.
+ * both: the road is in both frames. The sample whose own light is nearer to the light at o leads, so the other one's
+ * shadow edge leaves no outline. still: how far base was replaced. */
+vec3 relight(vec3 base, vec3 cA, vec3 cB, bool both, ivec2 o, float t, float wB, vec2 m, vec2 qA, vec2 qB, vec2 invFsz, ivec2 hiPx, ivec2 hiM, out float still)
 {
+    still = 0.0;
     const vec3 Y = luma_w();
     const float onCar = 0.20 * dot(m, m);
-    float la = 0.0, lb = 0.0, lw = 0.0, n = 0.0;
+    float la = 0.0, lb = 0.0, wa = 0.0, wb = 0.0, n = 0.0;
     for (int k = 0; k < 9; k++)
     {
         vec2 d = k == 8 ? vec2(0.0)
@@ -221,14 +224,25 @@ vec3 relight(vec3 base, ivec2 o, float t, float wB, vec2 m, vec2 qA, vec2 qB, ve
         n += 1.0;
         la += dot(fetch_col(frameA, q, hiPx).rgb, Y);
         lb += dot(fetch_colB(q, hiPx).rgb, Y);
-        lw += dot(mix(sample_col(frameA, qA + d, invFsz, hiPx).rgb, sample_colB(qB + d, invFsz, hiPx).rgb, wB), Y);
+        if (wB < 1.0)
+            wa += dot(sample_col(frameA, qA + d, invFsz, hiPx).rgb, Y);
+        if (wB > 0.0)
+            wb += dot(sample_colB(qB + d, invFsz, hiPx).rgb, Y);
     }
     if (n < 3.0)
         return base;
     const float lu = mix(la, lb, t);
-    const float still = (1.0 - smoothstep(0.5, 1.0, abs(la - lb) / max(abs(lu - lw), 1.0))) * smoothstep(6.0, 12.0, abs(lu - lw) / n);
-    const vec3 lit = is_10bit() ? base + vec3(clamp((lu - lw) / n, -80.0, 80.0))
-                                : base * clamp((lu + 10.0) / (lw + 10.0), 0.35, 2.5);
+    vec3 src = base;
+    if (both)
+    {
+        const float eA = (wa - lu) * (wa - lu), eB = (wb - lu) * (wb - lu);
+        wB = eA / max(eA + eB, 0.001);
+        src = mix(cA, cB, wB);
+    }
+    const float lw = mix(wa, wb, wB), off = both ? abs(wa - wb) : abs(lu - lw);
+    still = (1.0 - smoothstep(0.5, 1.0, abs(la - lb) / max(off, 1.0))) * smoothstep(6.0, 12.0, off / n);
+    const vec3 lit = is_10bit() ? src + vec3(clamp((lu - lw) / n, -80.0, 80.0))
+                                : src * clamp((lu + 10.0) / (lw + 10.0), 0.35, 2.5);
     return mix(base, clamp(lit, vec3(0.0), vec3(255.0)), still);
 }
 
@@ -433,7 +447,7 @@ bool shadow_edge() { return (pc.flags & 2097152u) != 0u; }
  *  bit 27 shadow_hold() (fsr3-noshadowhold): MOTION's shadow hold (mvfg.comp r17 / r18) in this resolve;
  *  bit 28 car_relight() (fsr3-nocarrelight): the re-light of the blend in the box around the car - in a car only;
  *  bit 29 car_road() (fsr3-nocarroad): the road behind the car at speed (holes with both frames' own motion, B allowed
- *         there, B's samples on the car thrown out) and the one-warp bands re-lit (relight) - never 5R's exit band.
+ *         there, B's samples on the car thrown out) and the one-warp bands re-lit (relight).
  * (#145's bit 30, hud_panels() - the phone / stats panels, the compass bar, box sources - is not ported: F6e) */
 bool shadow_hold() { return (pc.flags & 134217728u) != 0u; }
 bool car_relight() { return (pc.flags & 268435456u) != 0u; }
@@ -1398,19 +1412,32 @@ void main()
 
     /* TEST 5S (PR #145, car_road()): the one-warp bands along the bottom and sides at speed (debug: A only, B only)
      * dragged the car's own shadow with the road - a dark bar beside / under the car, a lighter slab where the shadow
-     * left. Re-lit too, near the camera and while moving - not 5R's exit band (exitX holes), which matches its own
-     * brightness below. car_relight(): the blend around the car (the rear wing's shadow beside the car moves with the
+     * left. Re-lit too, near the camera and while moving. car_relight(): the blend around the car (the rear wing's shadow beside the car moves with the
      * car, the road under it with the world: shown twice, half dark), only in a car and only where the blend's
      * brightness differs from the real frames' at o. Every re-light only as far as the lighting at o is screen-still
      * (relight): shadows that move with the road are never re-lit from the real frames. */
-    if (car_road() && shadeW < 0.0 && (dbg == 6 || dbg == 8) && m2 > 16.0 && zP < 30.0 && !(exitX && hole))
+    if (car_road() && shadeW < 0.0 && (dbg == 6 || dbg == 8) && m2 > 16.0 && zP < 30.0)
         shadeW = dbg == 6 ? 0.0 : 1.0;
     if (car_relight() && shadeW < 0.0 && dbg == 2 && m2 > 4.0 && zP < 30.0 && o.y > int(pc.h) * 2 / 5 &&
         abs(o.x - int(pc.w) / 2) < 1200 && abs(dot(outRgb - u0, luma_w())) > 10.0 && in_car(hiM))
         shadeW = t;
+    /* both frames have this road, under different light: a shadow's edge. The branches above choose by single pixels,
+     * which the asphalt's grain flips (dark speckle ahead of a car's shadow); where the means say still, relight() draws */
+    const bool both = car_road() && visA && visB && !hudBoth && !oStays && sameSurfO && dw > 12.0 && m2 > 16.0 &&
+                      zP < 30.0 && dbg != 4;
+    if (both)
+        shadeW = t;
+    /* the exit band: A's sample is from higher up and brings the car's shadow along (a second piece of it under a flat
+     * cut, 2026-12-20). Only as wide as that shadow gets: tree shadows beside it move with the road */
+    if (exitX && hole && shadeW >= 0.0)
+        shadeK *= 1.0 - smoothstep(900.0, 1200.0, abs(float(o.x) - 0.5 * float(pc.w)));
+    float relit = 0.0; /* how far the light at o was taken from the real frames there */
     if (shadeW >= 0.0)
     {
-        outRgb = mix(outRgb, relight(outRgb, o, t, shadeW, mGame, qA, qB, invFsz, hiPx, hiM), shadeK);
+        float still;
+        const vec3 lit = relight(outRgb, cA, cB, both, o, t, shadeW, mGame, qA, qB, invFsz, hiPx, hiM, still);
+        outRgb = mix(outRgb, lit, shadeK);
+        relit = still * shadeK;
     }
 
     /* TEST 5R (MOTION's TEST 5Q5 + 5Q3): the exit band's brightness matched and its seam feathered. The band is A's
@@ -1445,10 +1472,10 @@ void main()
                 n += 1.0;
             }
             if (n >= 4.0)
-                outRgb = max(outRgb + clamp(acc / n, vec3(-12.0), vec3(12.0)), vec3(0.0));
+                outRgb = max(outRgb + clamp(acc / n, vec3(-12.0), vec3(12.0)) * (1.0 - relit), vec3(0.0));
         }
         const vec2 off = max(-qB, qB - (fsz - 1.0)); /* how far B's sample is past the edge, per axis */
-        const float w = 0.5 * clamp(1.0 - max(max(off.x, off.y), 0.0) / 12.0, 0.0, 1.0);
+        const float w = 0.5 * clamp(1.0 - max(max(off.x, off.y), 0.0) / 12.0, 0.0, 1.0) * (1.0 - relit);
         if (w > 0.0)
             outRgb = mix(outRgb, sample_colB(clamp(qB, vec2(0.5), fsz - 0.5), invFsz, hiPx).rgb, w);
     }

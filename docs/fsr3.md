@@ -298,6 +298,13 @@ Each part is on by default; its switch turns it off live, on both stores (the di
 | 28 | the blend re-lit around the car, in a car only (PR #145) | `/data/ps5-fg-fsr3-nocarrelight` |
 | 29 | the road behind the car at speed, the one-warp bands re-lit (PR #145) | `/data/ps5-fg-fsr3-nocarroad` |
 
+**The car's shadow (2026-12-20).** Bits 28 / 29 re-light a warped road sample from the real frames' own brightness at that
+place, because the shadow stays with the car and is not in the motion vectors. `relight()` decides how far that light is
+still from means over 9 points up to 28 px out (points on the car left out), measured against the size of the correction:
+single pixels were fooled by the asphalt's grain. It also covers a shadow's edge where both frames have the road, and the
+exit band at the bottom. `run_fi_quality_test.sh` has the scenes ("front camera", "shadow ends above the bottom").
+`/data/ps5-fg-fsr3-nocarroad` turns it off live.
+
 Not ported: #145's HUD panel rules (upstream bit 30 `hud_panels()`, the stats panel's grid in tag 227), opt-in upstream
 since TEST 5U. The SW HDR resolve (pass 16) is built the first time a block needs it, as upstream does; if that build
 fails the SW HDR mode shows no FSR3 frames, and a block whose sharpened pictures would need it reads the unsharpened

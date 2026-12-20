@@ -7,6 +7,9 @@ passes (fi_mv_prep, scatter, fi_resolve) on A and B; the result is compared with
   err    - mean |generated - truth| in the region (0..255 units)
   repeat - of the region's pixels that truly differ from both real frames, the share that shows real frame A's or B's
            pixel instead: the "repeated frame" artifact
+  light  - of the road around the own car's shadow, the share whose light (13 px mean, so without the texture) is wrong
+           by more than 0.4 of the shadow's depth: lit holes in the shadow, or pieces of it beside it. Two numbers: all
+           of it, the bottom 260 rows
 
 run_fi_quality_test.sh builds everything and runs it with --check (exit 1 over a limit).
 usage: fi_quality_test.py <replay-binary> <spv-dir>[,<spv-dir>...] <work-dir> [--check]
@@ -48,10 +51,11 @@ def soft(x, lo, hi, w):
 
 
 class Scene:
-    """camz / cars: positions as functions of time. cars: car()'s dicts, z(t) ahead of the camera"""
+    """camz / cars: positions as functions of time. cars: car()'s dicts, z(t) ahead of the camera. dark: how much a car's
+    shadow takes off the road; front: how far it reaches towards the camera, m"""
 
-    def __init__(self, camz, cars, trees=True):
-        self.camz, self.cars, self.trees = camz, cars, trees
+    def __init__(self, camz, cars, trees=True, dark=34.0, front=1.1):
+        self.camz, self.cars, self.trees, self.dark, self.front = camz, cars, trees, dark, front
 
     def render(self, t, w=W, h=H):
         """rgb (h, w, 3) in 0..255, depth in m, owner (-1 sky, 0 ground, 1.. cars), shadow (0..1 car shadow)"""
@@ -78,13 +82,13 @@ class Scene:
         contact = np.zeros((h, w), np.float32)
         for c in self.cars:
             zc = c["z"](t)
-            s = soft(gx, c["x0"] - 0.35, c["x1"] + 0.45, 0.10) * soft(z, zc - 1.1, zc + 4.6, 0.12)
+            s = soft(gx, c["x0"] - 0.35, c["x1"] + 0.45, 0.10) * soft(z, zc - self.front, zc + 4.6, 0.12)
             shadow = np.maximum(shadow, np.where(ground, s, 0))
             if c["tyres"]:  # darker where each tyre stands
                 for a, b in tyre_x(c):
                     s = soft(gx, a - 0.05, b + 0.05, 0.08) * soft(z, zc - 0.10, zc + 0.6, 0.10)
                     contact = np.maximum(contact, np.where(ground, s, 0))
-        v = v - 34.0 * shadow - 24.0 * contact
+        v = v - self.dark * shadow - 24.0 * contact
         sky = 120.0 + 25.0 * np.clip((HOR - (y + HOR)) / HOR, 0, 1)
         v = np.where(ground, v, sky)
         rgb[...] = v[..., None]
@@ -214,6 +218,16 @@ def grow(m, r):
     return m
 
 
+def mean13(v, m):
+    """the mean of v over the pixels of m in the 13x13 px around each"""
+    def box(a):
+        for ax in (0, 1):
+            c, n = np.cumsum(np.insert(a.astype(np.float64), 0, 0, axis=ax), axis=ax), a.shape[ax]
+            a = np.take(c, np.minimum(np.arange(n) + 7, n), ax) - np.take(c, np.maximum(np.arange(n) - 6, 0), ax)
+        return a
+    return box(np.where(m, v, 0)) / np.maximum(box(m), 1)
+
+
 def same3(a, b):
     """the 3x3 pixels around all alike in both (one alike by chance is no copy)"""
     n = np.abs(a - b).max(-1) >= 1.5
@@ -237,6 +251,10 @@ def scenes():
         onco = car(-4.6, -2.8, lambda t: 24.0 - (v + 18.0) * t, 92.0)
         return cls(lambda t: 100.0 + v * t, [own, lead, onco])
 
+    def own_shadow(v, dark, front=1.1, drift=0.0, cls=Scene, trees=False):
+        """the own car alone; v < 0: the camera looks back at the car's front; drift: the car comes closer, m/s"""
+        return cls(lambda t: 100.0 + v * t, [car(-0.95, 0.95, lambda t: 4.6 - drift * t, 74.0, y0=0.27)], trees, dark, front)
+
     out = {
         "drive 40 fps steady": (drive(33.0, 6.0), 1 / 40, 1 / 40, None),
         "drive base 55 -> 38": (drive(33.0, 6.0), 1 / 55, 1 / 38, None),
@@ -248,6 +266,16 @@ def scenes():
     tyres = dict(tyres=True, y0=0.27, bob=lambda t: 0.008 * np.sin(50.0 * t))
     out["tyres 40 fps"] = (drive(33.0, 6.0, col=120.0, **tyres), 1 / 40, 1 / 40, None)
     out["tyres sun 34 fps"] = (drive(26.0, 5.0, SunScene, col=130.0, **tyres), 1 / 34, 1 / 34, None)
+    out["front camera"] = (own_shadow(-26.0, 34.0), 1 / 40, 1 / 40, None)
+    out["front camera dusk"] = (own_shadow(-26.0, 22.0), 1 / 40, 1 / 40, None)
+    out["front camera sun"] = (own_shadow(-26.0, 34.0, cls=SunScene), 1 / 40, 1 / 40, None)
+    out["front camera drift"] = (own_shadow(-26.0, 28.0, drift=2.5), 1 / 40, 1 / 40, None)
+    out["front camera slow"] = (own_shadow(-9.0, 28.0), 1 / 40, 1 / 40, None)
+    out["shadow to the bottom"] = (own_shadow(26.0, 34.0, front=1.95), 1 / 40, 1 / 40, None)
+    out["shadow to the bottom slow"] = (own_shadow(9.0, 28.0, front=1.95), 1 / 40, 1 / 40, None)
+    out["shadow ends above the bottom"] = (own_shadow(36.0, 34.0, front=1.35), 1 / 40, 1 / 40, None)
+    out["shadow ends above the bottom, sun"] = (own_shadow(30.0, 34.0, front=1.45, cls=SunScene), 1 / 34, 1 / 34, None)
+    out["dusk tree shadows"] = (own_shadow(26.0, 22.0, trees=True), 1 / 40, 1 / 40, None)
     px = 64.0
     of = np.zeros((34, 60, 2), np.float16)
     of[14:19, 21:37, 0] = -px / 8.0  # the flow the pyramid finds on the sliding shadow: 270p px, B's place -> A's
@@ -302,7 +330,7 @@ def regions(sc, own, sh, z):
     return out
 
 
-def measure(pics, truth, gen, regs):
+def measure(pics, truth, gen, regs, light=None):
     g = rgb10(gen)
     e = np.abs(g - truth).max(-1)
     res = {}
@@ -311,6 +339,11 @@ def measure(pics, truth, gen, regs):
     rep = moved & (same3(g, pics["A"]) | same3(g, pics["B"]))
     for n, m in regs.items():
         res[n] = (float(e[m].mean()), float(rep[m].sum() / max(1, moved[m].sum())) * 100.0)
+    if light is not None:
+        m, depth = light
+        bad = np.abs(mean13((g - truth).mean(-1), m)) > 0.4 * depth
+        low = m & (np.arange(H)[:, None] > H - 260)
+        res["light"] = (float(bad[m].mean()) * 100.0, float(bad[low].mean()) * 100.0)
     return res
 
 
@@ -322,24 +355,28 @@ def main():
         d = os.path.join(work, name.replace(" ", "_").replace(",", "").replace(">", ""))
         pics, truth, z, own, sh = render_inputs(d, sc, dtp, dt, of)
         regs = regions(sc, own, sh, z)
+        light = None
+        if len(sc.cars) == 1:
+            light = (grow(sh > 0.02, 160) & (own == 0) & (z < 12), sc.dark * (1.55 if isinstance(sc, SunScene) else 1.0))
         print(name)
         for spv in spv_dirs:
-            m = measure(pics, truth, generate(replay, spv, d, of), regs)
+            m = measure(pics, truth, generate(replay, spv, d, of), regs, light)
             print(f"  {os.path.basename(spv):10s} " +
-                  "  ".join(f"{k}: err {v[0]:5.2f} repeat {v[1]:5.1f}%" for k, v in m.items()), flush=True)
+                  "  ".join(f"light: wrong {v[0]:4.1f}% bottom {v[1]:4.1f}%" if k == "light" else
+                            f"{k}: err {v[0]:5.2f} repeat {v[1]:5.1f}%" for k, v in m.items()), flush=True)
             if check:
                 for k, v in m.items():
                     lim = LIMITS[name][k]
                     if v[0] > lim[0] or v[1] > lim[1]:
                         fail += 1
-                        print(f"  FAIL {k}: err {v[0]:.2f} (limit {lim[0]}), repeat {v[1]:.1f}% (limit {lim[1]})")
+                        print(f"  FAIL {k}: {v[0]:.2f} (limit {lim[0]}), {v[1]:.1f}% (limit {lim[1]})")
     if check:
         print("FAILED" if fail else "OK")
     sys.exit(1 if fail else 0)
 
 
 # scene -> region -> (err, repeat %): the resolve of 2026-12-18 plus a margin. 7981759's fails 11 of them, 209b382's the
-# car's body beside its tyres. (body: hardly any of its pixels move, so its repeat says nothing.)
+# car's body beside its tyres, 7b073b6's the light in every "front camera" and "ends above" scene. (body: hardly any of its pixels move, so its repeat says nothing.)
 LIMITS = {
     "drive 40 fps steady": {"rear": (3.7, 4.8), "shadow": (7.8, 6.5), "road": (5.6, 4.0)},
     "drive base 55 -> 38": {"rear": (3.7, 5.4), "shadow": (8.2, 6.5), "road": (6.0, 4.0)},
@@ -350,6 +387,16 @@ LIMITS = {
     "tyres 40 fps": {"rear": (4.4, 3.5), "shadow": (7.8, 6.5), "road": (5.6, 4.0), "contact": (8.2, 5.0), "body": (1.8, 100.0)},
     "tyres sun 34 fps": {"rear": (6.4, 2.0), "shadow": (12.8, 2.0), "road": (8.0, 1.7), "contact": (11.9, 1.7),
                          "body": (2.7, 100.0)},
+    "front camera": {"rear": (3.4, 2.8), "shadow": (6.8, 4.1), "road": (4.0, 2.4), "light": (6.5, 18.9)},
+    "front camera dusk": {"rear": (3.4, 2.8), "shadow": (7.1, 4.6), "road": (4.1, 2.7), "light": (16.4, 41.6)},
+    "front camera sun": {"rear": (5.6, 2.1), "shadow": (10.8, 1.8), "road": (6.6, 1.4), "light": (6.7, 19.2)},
+    "front camera drift": {"rear": (3.8, 2.1), "shadow": (7.5, 3.4), "road": (4.0, 2.4), "light": (10.8, 28.8)},
+    "front camera slow": {"rear": (0.8, 4.5), "shadow": (3.1, 1.3), "road": (0.7, 1.0), "light": (0.7, 2.5)},
+    "shadow to the bottom": {"rear": (2.2, 2.9), "shadow": (4.4, 1.6), "road": (3.5, 1.4), "light": (2.2, 5.5)},
+    "shadow to the bottom slow": {"rear": (0.8, 3.8), "shadow": (0.8, 1.1), "road": (0.7, 1.0), "light": (0.1, 1.0)},
+    "shadow ends above the bottom": {"rear": (3.2, 2.4), "shadow": (8.9, 4.3), "road": (5.6, 2.3), "light": (11.5, 23.8)},
+    "shadow ends above the bottom, sun": {"rear": (5.1, 1.9), "shadow": (13.4, 2.4), "road": (8.5, 1.4), "light": (11.0, 22.2)},
+    "dusk tree shadows": {"rear": (2.3, 3.1), "shadow": (6.3, 2.9), "road": (3.7, 1.6), "light": (14.0, 32.6)},
     "still camera, moving shadow": {"shadow": (0.7, 2.0), "road": (0.1, 1.0)},
 }
 
