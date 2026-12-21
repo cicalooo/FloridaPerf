@@ -310,6 +310,15 @@ here that changed no scene, so it is left out. Scenes: "front camera", "shadow e
 shadow" (with a UI mask: `ui.bits`), "bike", "passing car shadow". `/data/ps5-fg-fsr3-nocarrelight` turns
 `shadow_light()` off live, `/data/ps5-fg-fsr3-nocarroad` all of TEST 5S's road rules.
 
+**The car's copy in the bottom band (2026-12-21).** With the camera tilted up the own car sits low on the screen, right
+above the band whose road has left the screen in B (TEST 5O's `exitX`). That band tests A's sample against A's own
+motion read at the seam's A position, and that position was on the car: the car passed the tests against its own motion
+and its underside was pasted below it under a straight edge, in generated frames, in FSR3 and MOTION alike (owner's
+recordings, 2026-12-21). The prediction is now used only where A moves along the road there (at least a quarter of the
+seam's motion); elsewhere the band is tested against the road's motion and the car is thrown out. Scenes "camera tilted
+up 30 / 40" (a dark diffuser, region "under the car"): error under the car 22.7 -> 10.1 at 40 m/s. MOTION (`mvfg.comp`)
+has the same guard; the replay does not run MOTION.
+
 Not ported: #145's HUD panel rules (upstream bit 30 `hud_panels()`, the stats panel's grid in tag 227), opt-in upstream
 since TEST 5U. The SW HDR resolve (pass 16) is built the first time a block needs it, as upstream does; if that build
 fails the SW HDR mode shows no FSR3 frames, and a block whose sharpened pictures would need it reads the unsharpened

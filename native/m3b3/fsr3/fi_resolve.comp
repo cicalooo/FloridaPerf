@@ -805,9 +805,12 @@ void main()
                                     if (dot(mx, mx) > 6.25 * m2)
                                         mx = me;
                                     const vec2 qx = c + t * mx;
-                                    if (qx.x >= 0.0 && qx.y >= 0.0 && qx.x < fsz.x && qx.y < fsz.y)
+                                    const vec2 a0 = texelFetch(dmPrev, to_m720(sa, hiM), 0).xy * ivlR;
+                                    /* the seam's content in A on what the road carries: with the car low on the screen
+                                     * (camera tilted up) sa is on the car, A's car passed the tests against its own
+                                     * motion and was pasted under a straight edge (2026-12-21). Not: the road's motion */
+                                    if (qx.x >= 0.0 && qx.y >= 0.0 && qx.x < fsz.x && qx.y < fsz.y && dot(a0, u) > 0.25 * lm)
                                     {
-                                        const vec2 a0 = texelFetch(dmPrev, to_m720(sa, hiM), 0).xy * ivlR;
                                         mAx = a0 + (a0 - texelFetch(dmPrev, to_m720(ai, hiM), 0).xy * ivlR) / la *
                                                        clamp(dot(sa - qx, u), 0.0, 1.5 * lm);
                                         mGame = mx;

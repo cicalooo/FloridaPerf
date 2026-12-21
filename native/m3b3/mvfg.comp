@@ -1291,9 +1291,10 @@ void main()
                                         if (dot(mx, mx) > 6.25 * lm * lm)
                                             mx = me;
                                         const vec2 qx = c + pc.t * mx;
-                                        if (all(greaterThanEqual(qx, vec2(0.0))) && all(lessThan(qx, ofs)))
+                                        const vec2 a0 = own4k(prv, sa);
+                                        /* fi_resolve.comp: sa on the car (camera tilted up) - its own motion is not the road's */
+                                        if (all(greaterThanEqual(qx, vec2(0.0))) && all(lessThan(qx, ofs)) && dot(a0, u) > 0.25 * lm)
                                         {
-                                            const vec2 a0 = own4k(prv, sa);
                                             mAx = a0 + (a0 - own4k(prv, ai)) / la * clamp(dot(sa - qx, u), 0.0, 1.5 * lm);
                                             v = vec4(mx / pc.s, depth_at(prv, ivec2(qx / pc.s)), gn.w);
                                             exitX = true;

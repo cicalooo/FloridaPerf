@@ -111,6 +111,8 @@ class Scene:
             body = c["col"] + 10.0 * (noise(u / 0.05, q / 0.05, 20 + i) * 2 - 1)
             body = body + np.where((q > 0.95) & (np.abs(fx - 0.5) < 0.38), -28.0, 0.0)  # the window
             body = body + np.where((q > 0.42) & (q < 0.56) & (np.abs(fx - 0.5) < 0.16), 55.0, 0.0)  # the plate
+            if c["low"] is not None:  # a dark diffuser under the plate
+                body = np.where(q < 0.40, c["low"], body)
             red = (q > 0.66) & (q < 0.84) & (np.abs(fx - 0.5) > 0.34)
             for ch in range(3):
                 col = np.where(red, (168.0, 30.0, 26.0)[ch], body)
@@ -243,10 +245,10 @@ def same3(a, b):
     return ~grow(n, 1)
 
 
-def car(x0, x1, z, col, y0=0.22, y1=1.42, tyres=False, bob=lambda t: 0.0, sx=(0.35, 0.45)):
+def car(x0, x1, z, col, y0=0.22, y1=1.42, tyres=False, bob=lambda t: 0.0, sx=(0.35, 0.45), low=None):
     """tyres: stand on the road under the body, with their own contact shadow; bob(t): the body's height, m; sx: how far
     the shadow reaches past the body's left / right, m"""
-    return dict(x0=x0, x1=x1, y0=y0, y1=y1, z=z, col=col, tyres=tyres, bob=bob, sx=sx)
+    return dict(x0=x0, x1=x1, y0=y0, y1=y1, z=z, col=col, tyres=tyres, bob=bob, sx=sx, low=low)
 
 
 def tyre_x(c):
@@ -286,6 +288,11 @@ def scenes():
     out["shadow ends above the bottom"] = (own_shadow(36.0, 34.0, front=1.35), 1 / 40, 1 / 40, None)
     out["shadow ends above the bottom, sun"] = (own_shadow(30.0, 34.0, front=1.45, cls=SunScene), 1 / 34, 1 / 34, None)
     out["dusk tree shadows"] = (own_shadow(26.0, 22.0, trees=True), 1 / 40, 1 / 40, None)
+    # the camera tilted up: the car low on the screen, right above the band whose road has left the screen in B
+    # (2026-12-21: a copy of the bumper in that band, under a straight edge, in both generators)
+    for v in (30.0, 40.0):
+        out[f"camera tilted up {v:.0f}"] = (Scene(lambda t, v=v: 100.0 + v * t, [car(-0.95, 0.95, lambda t: 3.2, 74.0, y0=0.27, low=16.0)],
+                                                False, 34.0, 1.35), 1 / 30, 1 / 30, None)
     # the phone's message beside the own car's shadow (2026-12-21: a light halo in blocks around it)
     out["hud panel by the shadow"] = (Scene(lambda t: 100.0 + 26.0 * t, [car(-0.95, 0.95, lambda t: 4.6, 74.0, y0=0.27)],
                                             False, 34.0, 1.35, panel=(2300.0, 1640.0, 2900.0, 1980.0)), 1 / 31, 1 / 31, None)
@@ -355,6 +362,9 @@ def regions(sc, own, sh, z):
         low = np.arange(H)[:, None] > HOR + (CAM - 0.60) * F / sc.cars[0]["z"](0)
         out["contact"] = grow(own == 1, 40) & rest & low
         out["body"] = grow(own == 0, 40) & (own == 1) & low
+    if sc.cars[0]["low"] is not None:  # the road below the own car, across its width: a copy of its diffuser (2026-12-21)
+        o1 = own == 1
+        out["under the car"] = rest & o1.any(0)[None, :] & (np.arange(H)[:, None] > np.nonzero(o1.any(1))[0].max())
     return out
 
 
@@ -405,7 +415,9 @@ def main():
 
 
 # scene -> region -> (err, repeat %): the resolve of 2026-12-18 plus a margin. 7981759's fails 11 of them, 209b382's the
-# car's body beside its tyres, 7b073b6's the light in every "front camera" and "ends above" scene, 99d7d58's the ui ring (the HUD panel's halo). (body: hardly any of its pixels move, so its repeat says nothing.)
+# car's body beside its tyres, 7b073b6's the light in every "front camera" and "ends above" scene, 99d7d58's the ui ring
+# (the HUD panel's halo), 2171dc1's "under the car" with the camera tilted up (a copy of the bumper in the bottom band).
+# (body: hardly any of its pixels move, so its repeat says nothing.)
 LIMITS = {
     "drive 40 fps steady": {"rear": (3.7, 4.8), "shadow": (7.8, 6.5), "road": (5.6, 4.0)},
     "drive base 55 -> 38": {"rear": (3.7, 5.4), "shadow": (8.2, 6.5), "road": (6.0, 4.0)},
@@ -430,6 +442,10 @@ LIMITS = {
                                 "light": (13.2, 27.7)},
     "bike": {"rear": (1.9, 2.3), "shadow": (5.6, 1.7), "road": (3.4, 1.4), "light": (3.1, 9.9)},
     "passing car shadow": {"rear": (2.0, 1.0), "shadow": (8.1, 1.4), "road": (5.0, 2.0), "light": (4.1, 1.0)},
+    "camera tilted up 30": {"rear": (5.5, 5.1), "shadow": (8.5, 4.6), "road": (5.8, 4.1), "under the car": (8.2, 14.5),
+                            "light": (12.2, 15.9)},
+    "camera tilted up 40": {"rear": (6.5, 5.1), "shadow": (10.4, 6.4), "road": (7.4, 9.0), "under the car": (11.0, 36.4),
+                            "light": (22.6, 27.2)},
     "still camera, moving shadow": {"shadow": (0.7, 2.0), "road": (0.1, 1.0)},
 }
 
