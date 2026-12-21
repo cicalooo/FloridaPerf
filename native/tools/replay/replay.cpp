@@ -4,10 +4,14 @@
 // active block for gens 1 (t = 0.5), with optical flow off (flag 256: OF fusion is ~0.4 % of the pixels). No HUD passes;
 // an optional in-dir/ui.bits (3840x2160 bits, 120 words a row) is both frames' exact UI mask (with flag 1000).
 //
+// With flags "m<hex>" it runs MOTION instead (mvfg.comp passes 0, 1, 2, 3, 4, 5, 10 and 6, as mvfg_record's block for
+// one generated frame; no HUD check, UI motion or Guard - the Guard does not run in HDR): <hex> is added to hud_mask.
+//
 // usage: replay <in-dir> <spv-dir> <out.raw> <flags-or (hex)> [<flags-and-not (hex)>]
 //   in-dir: A.words B.words (3840x2160 uint32, linear: RGBA8 or 2:10:10:10 PQ words), A.mv B.mv (rw x rh half2),
 //           A.depth B.depth (rw x rh float), params.txt "rwA rhA rwB rhB seqA hdr" (prep.py writes all of these)
 //   spv-dir: fi_mv_prep.spv fi_mv_scatter_keys.spv fi_mv_scatter_write.spv fi_resolve_hw.spv fi_resolve_sw.spv
+//            (MOTION: mvfg0.spv mvfg1.spv mvfg2.spv mvfg3.spv mvfg4.spv mvfg5.spv mvfg10.spv mvfg6.spv)
 //   out.raw: the generated frame, 3840x2160 uint32 linear (same format as the inputs)
 //   flags-or: added to the resolve's flags, e.g. 40000 = bit 18 fill_fix, 800 = bit 11 debug tint, 20000 = bit 17
 // The base flags are what the console sends in an active block with these settings: 512 (active) | 256 (no OF) |
@@ -39,6 +43,14 @@
 #define FSR3_MH 720
 #endif
 static const uint32_t W4 = 3840, H4 = 2160, MW = FSR3_MW, MH = FSR3_MH, MN = MW * MH;
+/* MOTION's ring (mvfg.comp RW x RH, the shaders built to match): the FSR4 build's 1920x1080 (mvfg_spv_f4i.h) */
+#ifndef MVFG_RW
+#define MVFG_RW 1920
+#endif
+#ifndef MVFG_RH
+#define MVFG_RH 1080
+#endif
+static const uint32_t GRW = MVFG_RW, GRH = MVFG_RH, GRN = GRW * GRH, G_LEVELS = 9; /* mvfg.inc FG_LEVELS */
 
 struct Push /* fsr3.inc fsr3_push */
 {
@@ -334,6 +346,86 @@ template <class P> static void run(VkCommandBuffer cb, Pass &ps, VkDescriptorSet
     barrier(cb);
 }
 
+static int write_out(Img &out, const std::string &outp)
+{
+    std::vector<char> o = download(out);
+    FILE *f = fopen(outp.c_str(), "wb");
+    if (!f || fwrite(o.data(), 1, o.size(), f) != o.size())
+    {
+        fprintf(stderr, "cannot write %s\n", outp.c_str());
+        return 1;
+    }
+    fclose(f);
+    return 0;
+}
+
+/* MOTION (mvfg.inc mvfg_record, one generated frame): blocks a - 1 and a snapshot A's and B's motion + depth (pass 0
+ * takes frame seq + 1's), block b = a + 1 prepares B's, scatters it to t, fills the holes (pyramid down and up, the
+ * hole check) and resolves at 4K */
+static void motion_block(const std::string &spv, uint32_t a, uint32_t rwA, uint32_t rhA, uint32_t rwB, uint32_t rhB,
+                         uint32_t hud_mask, Img &mvA, Img &dpA, Img &mvB, Img &dpB, Img &frA, Img &frB, Img &out, Buf &tags,
+                         Buf &masks)
+{
+    const VkDescriptorType SI = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                           SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    Pass snapP = make_pass(spv + "/mvfg0.spv", {SI, SI, SB, SB}), prepP = make_pass(spv + "/mvfg1.spv", {SB, ST, SB, ST, ST}),
+         keysP = make_pass(spv + "/mvfg2.spv", {ST, SB}), writeP = make_pass(spv + "/mvfg3.spv", {ST, SB, ST, ST}),
+         downP = make_pass(spv + "/mvfg4.spv", {ST, ST}), upP = make_pass(spv + "/mvfg5.spv", {ST, ST}),
+         holeP = make_pass(spv + "/mvfg10.spv", {ST, SB, SB, SB}),
+         resP = make_pass(spv + "/mvfg6.spv", {CS, CS, ST, SB, SB, SB, ST, SB});
+    Buf snap = make_buf((size_t)3 * GRN * 8), keys = make_buf((size_t)2 * GRN * 4);
+    Img dil = make_img(VK_FORMAT_R16G16B16A16_SFLOAT, GRW, GRH, 8), lvl0b = make_img(VK_FORMAT_R16G16B16A16_SFLOAT, GRW, GRH, 8);
+    Img lv[G_LEVELS + 1];
+    for (uint32_t l = 0; l <= G_LEVELS; l++)
+        lv[l] = make_img(VK_FORMAT_R16G16B16A16_SFLOAT, l ? (lv[l - 1].w + 1) / 2 : GRW, l ? (lv[l - 1].h + 1) / 2 : GRH, 8);
+    to_general(dil);
+    to_general(lvl0b);
+    for (Img &im : lv)
+        to_general(im);
+
+    FgPush pc{};
+    pc.ntimes = 1;
+    pc.t0 = 0.5f;
+    pc.t1 = 2.0f / 3.0f;
+    pc.hud_mask = hud_mask;
+    auto size = [&pc](uint32_t w, uint32_t h) { pc.rw = w, pc.rh = h, pc.s = (float)W4 / (float)w; }; /* fg_set_size */
+    VkCommandBuffer cb = begin();
+    pc.seq = a - 1u;
+    size(rwA, rhA);
+    run(cb, snapP, make_set(snapP, {{&mvA}, {&dpA}, {nullptr, &snap}, {nullptr, &tags}}), pc, (rwA + 7) / 8, (rhA + 7) / 8);
+    pc.seq = a;
+    size(rwB, rhB);
+    run(cb, snapP, make_set(snapP, {{&mvB}, {&dpB}, {nullptr, &snap}, {nullptr, &tags}}), pc, (rwB + 7) / 8, (rhB + 7) / 8);
+    pc.seq = a + 1u;
+    const uint32_t gx = (rwB + 7) / 8, gy = (rhB + 7) / 8;
+    run(cb, prepP, make_set(prepP, {{nullptr, &snap}, {&dil}, {nullptr, &keys}, {&lv[0]}, {&lvl0b}}), pc, gx, gy);
+    run(cb, keysP, make_set(keysP, {{&dil}, {nullptr, &keys}}), pc, gx, gy);
+    run(cb, writeP, make_set(writeP, {{&dil}, {nullptr, &keys}, {&lv[0]}, {&lvl0b}}), pc, gx, gy);
+    uint32_t lw[G_LEVELS + 1] = {rwB}, lh[G_LEVELS + 1] = {rhB};
+    for (uint32_t l = 1; l <= G_LEVELS; l++)
+        lw[l] = (lw[l - 1] + 1) / 2, lh[l] = (lh[l - 1] + 1) / 2;
+    FgPush pl = pc;
+    for (uint32_t l = 0; l < G_LEVELS; l++)
+    {
+        pl.rw = lw[l], pl.rh = lh[l];
+        run(cb, downP, make_set(downP, {{&lv[l]}, {&lv[l + 1]}}), pl, (lw[l + 1] + 7) / 8, (lh[l + 1] + 7) / 8);
+    }
+    for (int l = (int)G_LEVELS - 1; l >= 0; l--)
+    {
+        pl.rw = lw[l], pl.rh = lh[l];
+        run(cb, upP, make_set(upP, {{&lv[l]}, {&lv[l + 1]}}), pl, (lw[l] + 7) / 8, (lh[l] + 7) / 8);
+    }
+    pc.t = pc.t0;
+    pc.half_ = 0;
+    run(cb, holeP, make_set(holeP, {{&lv[0]}, {nullptr, &keys}, {nullptr, &snap}, {nullptr, &tags}}), pc, gx, gy);
+    run(cb, resP,
+        make_set(resP, {{&frA}, {&frB}, {&lv[0]}, {nullptr, &keys}, {nullptr, &snap}, {nullptr, &tags}, {&out}, {nullptr, &masks}}),
+        pc, W4 / 8, H4 / 8);
+    submit(cb);
+    fprintf(stderr, "MOTION hud_mask 0x%x | tags: frame A %u, frame B %u\n", pc.hud_mask, ((const uint32_t *)tags.p)[a % 3],
+            ((const uint32_t *)tags.p)[(a + 1u) % 3]);
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 5)
@@ -342,7 +434,8 @@ int main(int argc, char **argv)
         return 2;
     }
     const std::string in = argv[1], spv = argv[2], outp = argv[3];
-    const uint32_t f_or = (uint32_t)strtoul(argv[4], nullptr, 16);
+    const bool motion = argv[4][0] == 'm';
+    const uint32_t f_or = (uint32_t)strtoul(argv[4] + (motion ? 1 : 0), nullptr, 16);
     const uint32_t f_not = argc > 5 ? (uint32_t)strtoul(argv[5], nullptr, 16) : 0u;
 
     uint32_t rwA, rhA, rwB, rhB, hdr;
@@ -456,9 +549,11 @@ int main(int argc, char **argv)
     const uint32_t a = (uint32_t)seqA, b = a + 1u;
     /* optional: one UI mask for A and B (3840x2160 bits, 120 words a row: the shader's layout); with flag 4096 the
      * resolve takes it as the exact masks of both frames */
+    bool ui = false;
     if (FILE *ui_f = fopen((in + "/ui.bits").c_str(), "rb"))
     {
         fclose(ui_f);
+        ui = true;
         const size_t n = (size_t)(W4 / 32) * H4 * 4;
         std::vector<char> u = read_file(in + "/ui.bits", n);
         for (uint32_t fr : {a, b})
@@ -466,6 +561,14 @@ int main(int argc, char **argv)
             memcpy((char *)masks.p + (size_t)(fr % 3) * 2 * n, u.data(), n);
             ((uint32_t *)tags.p)[16 + fr % 3] = fr;
         }
+    }
+    if (motion)
+    {
+        /* hud_mask as mvfg_record sets it with the HUD rules off: bit 1 10-bit frames, bit 16 the shadow's edge (on
+         * by default), bit 9 the exact UI masks (ui.bits) */
+        motion_block(spv, a, rwA, rhA, rwB, rhB, ((hdr ? 2u : 0u) | 65536u | (ui ? 512u : 0u) | f_or) & ~f_not, mvA, dpA, mvB,
+                     dpB, frA, frB, out, tags, masks);
+        return write_out(out, outp);
     }
     VkDescriptorSet sPrepA = make_set(prep, {{&mvA}, {&dpA}, {&dm[a % 3]}, {&lvlA}, {&lvlB}, {nullptr, &keys}, {nullptr, &tags}});
     VkDescriptorSet sPrepB = make_set(prep, {{&mvB}, {&dpB}, {&dm[b % 3]}, {&lvlA}, {&lvlB}, {nullptr, &keys}, {nullptr, &tags}});
@@ -507,14 +610,8 @@ int main(int argc, char **argv)
     run(cb, resolve, sRes, pc, (W4 + 7) / 8, (H4 + 7) / 8);
     submit(cb);
 
-    std::vector<char> o = download(out);
-    FILE *f = fopen(outp.c_str(), "wb");
-    if (!f || fwrite(o.data(), 1, o.size(), f) != o.size())
-    {
-        fprintf(stderr, "cannot write %s\n", outp.c_str());
+    if (write_out(out, outp))
         return 1;
-    }
-    fclose(f);
     const uint32_t *tg = (const uint32_t *)tags.p;
     fprintf(stderr, "resolve flags 0x%x | tags: frame A %u, frame B %u, mv-corrupt %u/%u/%u, NaN reads %u\n", pc.flags,
             tg[12 + a % 3], tg[12 + b % 3], tg[224], tg[225], tg[226], tg[10]);

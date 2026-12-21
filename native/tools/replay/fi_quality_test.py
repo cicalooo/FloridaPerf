@@ -11,8 +11,9 @@ passes (fi_mv_prep, scatter, fi_resolve) on A and B; the result is compared with
            by more than 0.4 of the shadow's depth: lit holes in the shadow, or pieces of it beside it. Two numbers: all
            of it, the bottom 260 rows
 
-run_fi_quality_test.sh builds everything and runs it with --check (exit 1 over a limit).
-usage: fi_quality_test.py <replay-binary> <spv-dir>[,<spv-dir>...] <work-dir> [--check]
+run_fi_quality_test.sh builds everything and runs it with --check (exit 1 over a limit); --motion: MOTION's resolve
+(mvfg.comp) on the same scenes, against its own limits.
+usage: fi_quality_test.py <replay-binary> <spv-dir>[,<spv-dir>...] <work-dir> [--check] [--motion]
 """
 import os
 import subprocess
@@ -28,6 +29,7 @@ NEAR = 0.05
 FAR = 1e5
 # what the console sends by default (fsr3.inc): fill_fix, stilltext, shadow_edge, shadow_hold, car_relight, car_road
 FLAGS = 0x40000 | 0x8000 | 0x200000 | 0x8000000 | 0x10000000 | 0x20000000
+MOTION = "--motion" in sys.argv  # MOTION (mvfg.comp) instead of FSR3, against MOTION_LIMITS
 
 
 def noise(u, v, seed):
@@ -335,9 +337,12 @@ def render_inputs(d, sc, dtp, dt, of):
 
 
 def generate(replay, spv, d, of, extra=0, out="gen.raw"):
-    extra |= 0x1000 if os.path.exists(f"{d}/ui.bits") else 0  # the exact UI masks
-    r = subprocess.run([replay, d, spv, f"{d}/{out}", f"{FLAGS | extra:x}", "100" if of is not None else "0"],
-                       capture_output=True, text=True)
+    if MOTION:  # mvfg.comp: extra goes into its hud_mask; replay.cpp sets the exact UI masks' bit itself (ui.bits)
+        flags, nots = f"m{extra:x}", "0"
+    else:
+        extra |= 0x1000 if os.path.exists(f"{d}/ui.bits") else 0  # the exact UI masks
+        flags, nots = f"{FLAGS | extra:x}", "100" if of is not None else "0"
+    r = subprocess.run([replay, d, spv, f"{d}/{out}", flags, nots], capture_output=True, text=True)
     if r.returncode:
         sys.exit(r.stderr)
     return np.fromfile(f"{d}/{out}", np.uint32).reshape(H, W)
@@ -405,7 +410,7 @@ def main():
                             f"{k}: err {v[0]:5.2f} repeat {v[1]:5.1f}%" for k, v in m.items()), flush=True)
             if check:
                 for k, v in m.items():
-                    lim = LIMITS[name][k]
+                    lim = (MOTION_LIMITS if MOTION else LIMITS)[name][k]
                     if v[0] > lim[0] or v[1] > lim[1]:
                         fail += 1
                         print(f"  FAIL {k}: {v[0]:.2f} (limit {lim[0]}), {v[1]:.1f}% (limit {lim[1]})")
@@ -447,6 +452,42 @@ LIMITS = {
     "camera tilted up 40": {"rear": (6.5, 5.1), "shadow": (10.4, 6.4), "road": (7.4, 9.0), "under the car": (11.0, 36.4),
                             "light": (22.6, 27.2)},
     "still camera, moving shadow": {"shadow": (0.7, 2.0), "road": (0.1, 1.0)},
+}
+
+# --motion: MOTION's resolve (mvfg.comp at 926e6c9, t = 0.5) - the worse of two runs plus a margin (err 0.3, repeat
+# and light 2.4 points: twice the runs' spread). Its repeat is high by design: with both samples good it draws B's alone.
+MOTION_LIMITS = {
+    "drive 40 fps steady": {"rear": (3.7, 11.5), "shadow": (8.6, 16.9), "road": (5.8, 14.1)},
+    "drive base 55 -> 38": {"rear": (3.8, 12.5), "shadow": (10.2, 11.7), "road": (6.1, 12.6)},
+    "drive base 38 -> 55": {"rear": (2.9, 16.7), "shadow": (6.8, 18.3), "road": (4.1, 15.4)},
+    "slow 40 fps": {"rear": (2.0, 14.0), "shadow": (5.4, 18.4), "road": (2.2, 15.8)},
+    "sun 40 fps": {"rear": (4.6, 7.4), "shadow": (10.3, 6.7), "road": (6.4, 6.0)},
+    "night 40 fps": {"rear": (2.7, 64.5), "shadow": (4.6, 100.0), "road": (2.9, 49.5), "lights": (0.7, 13.0)},
+    "tyres 40 fps": {"rear": (4.4, 11.8), "shadow": (8.7, 16.6), "road": (5.8, 14.1), "contact": (8.4, 16.2),
+                     "body": (2.5, 100.0)},
+    "tyres sun 34 fps": {"rear": (6.3, 5.0), "shadow": (11.4, 6.7), "road": (7.8, 5.9), "contact": (12.5, 5.6),
+                         "body": (3.5, 80.7)},
+    "front camera": {"rear": (4.1, 15.2), "shadow": (9.9, 25.5), "road": (5.1, 14.8), "light": (13.8, 34.5)},
+    "front camera dusk": {"rear": (4.1, 15.2), "shadow": (9.1, 27.8), "road": (5.0, 14.8), "light": (22.4, 52.0)},
+    "front camera sun": {"rear": (6.1, 6.7), "shadow": (14.2, 8.7), "road": (7.9, 6.5), "light": (13.0, 29.8)},
+    "front camera drift": {"rear": (4.3, 13.4), "shadow": (9.7, 22.4), "road": (5.1, 14.8), "light": (18.8, 44.9)},
+    "front camera slow": {"rear": (2.0, 20.4), "shadow": (6.7, 27.5), "road": (2.0, 17.5), "light": (6.8, 14.9)},
+    "shadow to the bottom": {"rear": (3.1, 19.2), "shadow": (5.0, 23.0), "road": (4.1, 14.4), "light": (4.1, 5.7)},
+    "shadow to the bottom slow": {"rear": (1.9, 20.8), "shadow": (2.3, 36.3), "road": (1.9, 17.9), "light": (3.0, 3.5)},
+    "shadow ends above the bottom": {"rear": (3.9, 13.5), "shadow": (11.3, 22.4), "road": (6.2, 14.9),
+                                     "light": (19.2, 37.6)},
+    "shadow ends above the bottom, sun": {"rear": (5.7, 6.8), "shadow": (15.3, 9.3), "road": (8.8, 5.9),
+                                          "light": (15.6, 32.0)},
+    "dusk tree shadows": {"rear": (3.2, 17.8), "shadow": (7.4, 15.5), "road": (4.5, 13.6), "light": (18.2, 29.5)},
+    "camera tilted up 30": {"rear": (5.6, 18.3), "shadow": (8.1, 22.0), "road": (5.9, 15.9),
+                            "under the car": (7.7, 30.5), "light": (11.4, 13.6)},
+    "camera tilted up 40": {"rear": (6.7, 17.7), "shadow": (9.7, 22.2), "road": (7.4, 18.7),
+                            "under the car": (10.2, 42.8), "light": (21.5, 25.2)},
+    "hud panel by the shadow": {"rear": (3.7, 16.4), "shadow": (9.5, 29.9), "road": (5.8, 17.4), "ui ring": (8.5, 14.4),
+                                "light": (17.5, 33.1)},
+    "bike": {"rear": (2.7, 11.4), "shadow": (6.9, 15.4), "road": (4.1, 13.9), "light": (7.1, 10.7)},
+    "passing car shadow": {"rear": (2.7, 5.9), "shadow": (8.7, 6.1), "road": (5.3, 16.2), "light": (6.4, 2.4)},
+    "still camera, moving shadow": {"shadow": (2.4, 100.0), "road": (0.4, 2.4)},
 }
 
 if __name__ == "__main__":
