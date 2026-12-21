@@ -159,6 +159,15 @@ class SunScene(Scene):
         return np.clip(rgb * 1.55, 0, 255), z, own, shadow
 
 
+class SkyShadowScene(SunScene):
+    """the sun's drive with the car shadows lit by the sky alone: bluer than the road in the sun"""
+
+    def render(self, t, w=W, h=H):
+        rgb, z, own, shadow = Scene.render(self, t, w, h)
+        rgb = rgb + (self.dark * shadow * (own == 0))[..., None] * np.float32([-0.15, 0.0, 0.45])
+        return np.clip(rgb * 1.55, 0, 255), z, own, shadow
+
+
 class NightScene(Scene):
     """the same drive at night: street lamps and their glow (they move with the world), the own headlights' pool on the
     road (it stays on the screen: not in the vectors), lit tail lights"""
@@ -304,6 +313,11 @@ def scenes():
     # a car passing close by: its shadow moves with it, not with the road
     out["passing car shadow"] = (Scene(lambda t: 100.0 + 26.0 * t, [car(1.6, 3.4, lambda t: 7.0 - 9.0 * t, 92.0, y0=0.27)],
                                        False, 34.0, 1.1), 1 / 31, 1 / 31, None)
+    # the owner's HDR clip (2026-12-21 20:34): a silver car low on the screen at 30 fps, its shadow sky-lit and ending
+    # ~140 px above the bottom; the bottom band takes the shadow's road from A, re-lit by its luma: a bluish box
+    out["sky-lit shadow, car low, 30 fps"] = (SkyShadowScene(lambda t: 100.0 + 30.0 * t,
+                                                             [car(-0.95, 0.95, lambda t: 3.6, 150.0, y0=0.27)],
+                                                             False, 34.0, 0.35), 1 / 30, 1 / 30, None)
     px = 64.0
     of = np.zeros((34, 60, 2), np.float16)
     of[14:19, 21:37, 0] = -px / 8.0  # the flow the pyramid finds on the sliding shadow: 270p px, B's place -> A's
@@ -421,7 +435,8 @@ def main():
 
 # scene -> region -> (err, repeat %): the resolve of 2026-12-18 plus a margin. 7981759's fails 11 of them, 209b382's the
 # car's body beside its tyres, 7b073b6's the light in every "front camera" and "ends above" scene, 99d7d58's the ui ring
-# (the HUD panel's halo), 2171dc1's "under the car" with the camera tilted up (a copy of the bumper in the bottom band).
+# (the HUD panel's halo), 2171dc1's "under the car" with the camera tilted up (a copy of the bumper in the bottom band),
+# c02f644's the sky-lit shadow (its road re-lit by luma in the bottom band: a bluish box under the car).
 # (body: hardly any of its pixels move, so its repeat says nothing.)
 LIMITS = {
     "drive 40 fps steady": {"rear": (3.7, 4.8), "shadow": (7.8, 6.5), "road": (5.6, 4.0)},
@@ -452,6 +467,8 @@ LIMITS = {
     "camera tilted up 40": {"rear": (6.5, 5.1), "shadow": (10.4, 6.4), "road": (7.4, 9.0), "under the car": (11.0, 36.4),
                             "light": (22.6, 27.2)},
     "still camera, moving shadow": {"shadow": (0.7, 2.0), "road": (0.1, 1.0)},
+    "sky-lit shadow, car low, 30 fps": {"rear": (8.2, 3.3), "shadow": (16.9, 2.3), "road": (9.4, 2.3),
+                                        "light": (19.8, 25.6)},
 }
 
 # --motion: MOTION's resolve (mvfg.comp at 926e6c9, t = 0.5) - the worse of two runs plus a margin (err 0.3, repeat
@@ -488,6 +505,8 @@ MOTION_LIMITS = {
     "bike": {"rear": (2.7, 11.4), "shadow": (6.9, 15.4), "road": (4.1, 13.9), "light": (7.1, 10.7)},
     "passing car shadow": {"rear": (2.7, 5.9), "shadow": (8.7, 6.1), "road": (5.3, 16.2), "light": (6.4, 2.4)},
     "still camera, moving shadow": {"shadow": (2.4, 100.0), "road": (0.4, 2.4)},
+    "sky-lit shadow, car low, 30 fps": {"rear": (8.1, 10.0), "shadow": (20.1, 10.4), "road": (10.3, 6.2),
+                                        "light": (23.2, 33.2)},
 }
 
 if __name__ == "__main__":

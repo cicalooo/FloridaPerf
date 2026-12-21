@@ -201,14 +201,16 @@ ivec2 to_m720(vec2 pos4K, ivec2 hiM)
  * The light of a place: 9 bilinear taps (2x2 texels each) up
  * to LS px off - wider than the asphalt's grain near the camera, which a narrow mean takes for light (8 or 16 px: road
  * re-lit by its own grain, repeated pixels 3-6 %). Never within that reach of a HUD mask: a panel is still light in
- * both frames (the phone message's halo in blocks, 2026-12-21). */
+ * both frames (the phone message's halo in blocks, 2026-12-21). Per channel: a sun shadow is lit by the sky alone,
+ * bluer than the sun's light - re-lit by its luma, the shadow's road the bottom band takes at speed came out a bright
+ * bluish box under the car (owner's HDR clip, 2026-12-21 20:34). The tests below stay on its luma. */
 const float LS = 28.0;
 const int LS_TAPS = 9;
-float light_at(bool inB, vec2 p, vec2 m, vec2 invFsz, ivec2 hiPx, ivec2 hiM)
+vec3 light_at(bool inB, vec2 p, vec2 m, vec2 invFsz, ivec2 hiPx, ivec2 hiM)
 {
-    const vec3 Y = luma_w();
     const float onCar = 0.20 * dot(m, m);
-    float s = 0.0, n = 0.0;
+    vec3 s = vec3(0.0);
+    float n = 0.0;
     for (int k = 0; k < LS_TAPS; k++)
     {
         const float r = k < 4 ? LS : 0.7 * LS;
@@ -220,14 +222,14 @@ float light_at(bool inB, vec2 p, vec2 m, vec2 invFsz, ivec2 hiPx, ivec2 hiM)
         const vec2 g = (inB ? texelFetch(dmCurr, to_m720(p + d, hiM), 0) : texelFetch(dmPrev, to_m720(p + d, hiM), 0)).xy;
         if (dot(g, m) < onCar)
             continue;
-        s += dot(inB ? sample_colB(p + d, invFsz, hiPx).rgb : sample_col(frameA, p + d, invFsz, hiPx).rgb, Y);
+        s += inB ? sample_colB(p + d, invFsz, hiPx).rgb : sample_col(frameA, p + d, invFsz, hiPx).rgb;
         n += 1.0;
     }
-    return n < 3.0 ? -1.0 : s / n;
+    return n < 3.0 ? vec3(-1.0) : s / n;
 }
-vec3 lit_by(vec3 col, float to, float from)
+vec3 lit_by(vec3 col, vec3 to, vec3 from)
 {
-    return clamp(is_10bit() ? col + vec3(clamp(to - from, -80.0, 80.0)) : col * clamp((to + 10.0) / (from + 10.0), 0.35, 2.5),
+    return clamp(is_10bit() ? col + clamp(to - from, -80.0, 80.0) : col * clamp((to + 10.0) / (from + 10.0), 0.35, 2.5),
                  vec3(0.0), vec3(255.0));
 }
 /* base re-lit from A's sample (useA) and / or B's; k: how far */
@@ -235,13 +237,17 @@ vec3 shadow_light(vec3 base, vec3 cA, vec3 cB, bool useA, bool useB, vec2 c, flo
                   vec2 invFsz, ivec2 hiPx, ivec2 hiM, out float k)
 {
     k = 0.0;
-    const float sA = useA ? light_at(false, qA, m, invFsz, hiPx, hiM) : 0.0, sB = useB ? light_at(true, qB, m, invFsz, hiPx, hiM) : 0.0;
-    if (sA < 0.0 || sB < 0.0)
+    const vec3 Y = luma_w();
+    const vec3 sA3 = useA ? light_at(false, qA, m, invFsz, hiPx, hiM) : vec3(0.0);
+    const vec3 sB3 = useB ? light_at(true, qB, m, invFsz, hiPx, hiM) : vec3(0.0);
+    if (sA3.x < 0.0 || sB3.x < 0.0)
         return base;
     /* the light here at time t: the shadow stays where its car is on the screen */
-    const float la = light_at(false, c, m, invFsz, hiPx, hiM), lb = light_at(true, c, m, invFsz, hiPx, hiM);
-    if (la < 0.0 || lb < 0.0)
+    const vec3 la3 = light_at(false, c, m, invFsz, hiPx, hiM), lb3 = light_at(true, c, m, invFsz, hiPx, hiM);
+    if (la3.x < 0.0 || lb3.x < 0.0)
         return base;
+    const vec3 lt3 = mix(la3, lb3, t);
+    const float sA = dot(sA3, Y), sB = dot(sB3, Y), la = dot(la3, Y), lb = dot(lb3, Y);
     const float lt = mix(la, lb, t), ls = useA && useB ? mix(sA, sB, t) : (useA ? sA : sB);
     /* how much light is wrong: with both samples, what one has and the other not (against the light here it counted
      * the grain of slow road: the shadows' error +20 %) */
@@ -249,7 +255,7 @@ vec3 shadow_light(vec3 base, vec3 cA, vec3 cB, bool useA, bool useB, vec2 c, flo
     k = (1.0 - smoothstep(0.5, 1.0, abs(la - lb) / max(off, 1.0))) * smoothstep(6.0, 12.0, off);
     if (k <= 0.0)
         return base;
-    const vec3 a = lit_by(cA, lt, sA), b = lit_by(cB, lt, sB);
+    const vec3 a = lit_by(cA, lt3, sA3), b = lit_by(cB, lt3, sB3);
     if (!(useA && useB))
         return mix(base, useA ? a : b, k);
     /* re-lit, both show the same road: where they still differ one of them is something else - the nearer frame's */
