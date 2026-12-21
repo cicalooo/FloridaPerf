@@ -566,6 +566,9 @@ void main()
     ivec2 hiM  = ivec2(int(MW) - 1, int(MH) - 1);
     vec2 fsz = vec2(osz);
     vec2 invFsz = 1.0 / fsz;
+    /* the flow field's own span: whole blocks of 64 x 64 shown pixels, so its 34 rows cover 2176 rows, not 2160 (read
+     * with invFsz the flow came from up to 16 px lower, at the screen's bottom; upstream ps5-fgng 3e6b05e) */
+    vec2 invOf = 1.0 / vec2(((osz + 63) / 64) * 64);
     vec2 c = vec2(o) + 0.5;
     float t = pc.t;
 
@@ -635,7 +638,7 @@ void main()
             outRgb = holdA ? pxA0.rgb : pxB0.rgb;
         if (!onUi)
         {
-            vec2 mOF = textureLod(ofField, clamp(c * invFsz, vec2(0.002), vec2(0.998)), 0.0).xy * 8.0;
+            vec2 mOF = textureLod(ofField, clamp(c * invOf, vec2(0.002), vec2(0.998)), 0.0).xy * 8.0;
             float of2 = dot(mOF, mOF);
             if (!any(isnan(mOF)) && !any(isinf(mOF)) && of2 > 0.25 && of2 < 360000.0)
             {
@@ -1060,6 +1063,11 @@ void main()
         if (hA) visA = false;
         if (hB) visB = false;
         hudBoth = (hA && hB) || (hA && !visB) || (hB && !visA);
+        /* a pixel of the phone box with one sample in it and the other from outside drew that one: the sharp world in
+         * the frosted panel, a band along its edges as wide as the motion, which the hold at the end of main() misses
+         * where the panel's own pixels change. Held whole, as with both samples in it (upstream ps5-fgng 8d0103e) */
+        if (in_phone_box(o, phone_up) && (hA || hB))
+            hudBoth = true;
     }
     if ((panelA && !visB) || (panelB && !visA))
         hudBoth = true;
@@ -1268,7 +1276,7 @@ void main()
             bool silhouette0 = (zP < 400.0) && (zSpread0 > zP * 1.30 + 1.5);
             if ((pc.flags & 256u) == 0u && !silhouette0 && dw > blendThr + 6.0 && zP > 10.0)
             {
-                vec2 mOF = textureLod(ofField, clamp(c * invFsz, vec2(0.002), vec2(0.998)), 0.0).xy * 8.0;
+                vec2 mOF = textureLod(ofField, clamp(c * invOf, vec2(0.002), vec2(0.998)), 0.0).xy * 8.0;
                 if (dot(mOF, mOF) > 1.0 && length(mOF - mGame) > 3.0)
                 {
                     vec2 qAof = c + t * mOF;
