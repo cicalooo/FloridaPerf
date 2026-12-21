@@ -203,7 +203,9 @@ ivec2 to_m720(vec2 pos4K, ivec2 hiM)
  * re-lit by its own grain, repeated pixels 3-6 %). Never within that reach of a HUD mask: a panel is still light in
  * both frames (the phone message's halo in blocks, 2026-12-21). Per channel: a sun shadow is lit by the sky alone,
  * bluer than the sun's light - re-lit by its luma, the shadow's road the bottom band takes at speed came out a bright
- * bluish box under the car (owner's HDR clip, 2026-12-21 20:34). The tests below stay on its luma. */
+ * bluish box under the car (owner's HDR clip, 2026-12-21 20:34). The tests below stay on its luma. HDR's shift is
+ * limited to 128 (PQ code / 4): a sun shadow is 80-90 deep in red and green (26:1 at 300-2000 nits; 21:03 clip ~86),
+ * and 80 left the box darker and bluish (blue, the shallowest, got all its light back). 128 still allows ~100:1. */
 const float LS = 28.0;
 const int LS_TAPS = 9;
 vec3 light_at(bool inB, vec2 p, vec2 m, vec2 invFsz, ivec2 hiPx, ivec2 hiM)
@@ -229,7 +231,7 @@ vec3 light_at(bool inB, vec2 p, vec2 m, vec2 invFsz, ivec2 hiPx, ivec2 hiM)
 }
 vec3 lit_by(vec3 col, vec3 to, vec3 from)
 {
-    return clamp(is_10bit() ? col + clamp(to - from, -80.0, 80.0) : col * clamp((to + 10.0) / (from + 10.0), 0.35, 2.5),
+    return clamp(is_10bit() ? col + clamp(to - from, -128.0, 128.0) : col * clamp((to + 10.0) / (from + 10.0), 0.35, 2.5),
                  vec3(0.0), vec3(255.0));
 }
 /* base re-lit from A's sample (useA) and / or B's; k: how far */
