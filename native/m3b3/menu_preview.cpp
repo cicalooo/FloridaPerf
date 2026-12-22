@@ -91,64 +91,19 @@ int main(int argc, char **argv)
     md_init_tiling();
     md_view v = {};
     v.sel = atoi(argv[1]);
-    v.hdr = atoi(argv[2]) != 0;
+    const bool hdr = atoi(argv[2]) != 0;
     v.page = argc > 6 ? atoi(argv[6]) : 0;
     if (v.page == 5)
         v.page = 4;
     int ival[IT_COUNT] = {};
     for (int i = 0; i < IT_COUNT && argv[3][i]; i++)
         ival[i] = argv[3][i] - '0';
-    page_samples(ival, v.hdr, argc > 8 ? atoi(argv[8]) : 0);
+    page_samples(ival, hdr, argc > 8 ? atoi(argv[8]) : 0);
     int count = 0;
     (void)md_page_items(v.page, &count);
     for (int i = 0; i < count; i++)
         v.vals[i] = ival[g_md_rowid[v.page][i]];
     v.real_fps = 40, v.gen_fps = 40;
-
-    /* the help lines must fit between the panel's margins: every item's, every value's */
-    auto check = [](const char *what, int i, const char *h) {
-        while (h && *h)
-        {
-            const float w = md_text_w(MF_HELP, h, 0.f);
-            if (w > MD_W - 2 * MD_L)
-                printf("WARN: %s %d help line is %.0f px wide (room: %d): %.40s...\n", what, i, w, MD_W - 2 * MD_L, h);
-            while (*h && *h != '\n')
-                h++;
-            if (*h)
-                h++;
-        }
-    };
-    for (int i = 0; i < IT_COUNT; i++)
-        check("item", i, MD_IT[i].help);
-    for (int i = 0; i < 6; i++)
-        check("mode", i, MD_MODE_HELP[i]);
-    for (int i = 0; i < 4; i++)
-    {
-        if (i < 2)
-            check("generator", i, MD_GEN_HELP[i]);
-        check("hud", i, MD_HUD_HELP[i]);
-    }
-    for (int i = 0; i < UPS_COUNT; i++)
-        check("upscaler", i, MD_UPS_HELP[i]);
-    check("upscaler stuck", 0, MD_UPS_STUCK_HELP);
-    check("render off", 0, MD_RENDER_OFF_HELP);
-#if G6_FSR4_F4
-    check("sharpness fsr4", 0, MD_RCAS_F4_HELP);
-    check("sharpness greyed", 0, MD_RCAS_F4_OFF_HELP);
-    check("color fsr4", 0, MD_COLOR_F4_HELP);
-    check("color greyed", 0, MD_COLOR_F4_OFF_HELP);
-    for (int i = 0; i < F4S_MS_COUNT; i++)
-        check("generator fsr3 f4", i, MD_GEN_F4_FSR3_HELP[i]);
-    check("generator motion f4", 0, MD_GEN_F4_MOTION_HELP);
-    check("generator off f4", 0, MD_GEN_F4_OFF_HELP);
-#endif
-    for (int page = 0; page < MD_PAGES; page++)
-    {
-        int n = 0;
-        const md_item *items = md_page_items(page, &n);
-        for (int i = 0; i < n; i++)
-            check("row", i, items[i].help);
-    }
 
     const size_t bytes = (size_t)FW * FH * 4u;
     uint8_t *lin = (uint8_t *)malloc(bytes);
@@ -171,7 +126,7 @@ int main(int argc, char **argv)
     md_render(cv, v);
     const double t_render = ms_since(t0);
     t0 = std::chrono::steady_clock::now();
-    md_convert(cv, col, alpha, v.hdr);
+    md_convert(cv, col, alpha, hdr);
     const double t_convert = ms_since(t0);
     /* FloridaPerf Stats card below GTA VI top-left status bars */
     uint16_t *scv = (uint16_t *)aligned_alloc(64, (size_t)SO_W * SO_H * 8u);
@@ -188,10 +143,10 @@ int main(int argc, char **argv)
         sv.ft_hist[i] = (uint16_t)(242 + ((i * 7) % 19));
     t0 = std::chrono::steady_clock::now();
     md_render_stats_card(scv, sv);
-    md_convert(scv, scol, salpha, v.hdr, SO_W, SO_H);
-    const md_layer sly = {SO_TX0, SO_TY0, SO_TW, SO_TH, scol, salpha, v.hdr};
+    md_convert(scv, scol, salpha, hdr, SO_W, SO_H);
+    const md_layer sly = {SO_TX0, SO_TY0, SO_TW, SO_TH, scol, salpha, hdr};
     printf("stats overlay: render + convert %.1f ms\n", ms_since(t0));
-    const md_layer ly[2] = {{MD_TX0, MD_TY0, MD_TW, MD_TH, col, alpha, v.hdr}, sly};
+    const md_layer ly[2] = {{MD_TX0, MD_TY0, MD_TW, MD_TH, col, alpha, hdr}, sly};
     md_copy_frame(dst, src, bytes, nullptr, 0); /* warm-up: the buffers' first touch */
     double t_copy = 1e9, t_plain = 1e9;
     for (int rep = 0; rep < 5; rep++)

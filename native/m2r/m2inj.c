@@ -26,9 +26,8 @@
 #include "reg_shared.h"
 #include "fw_profiles.h"
 #include "proc_write.h"
-#include "gta_titles.h"
+#include "find_game.h"
 
-#define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
 #define VA_REG_STUB 0x8f678e0u
 #define VA_REG_GOT 0xa3eaa28u
 #define VA_CAVE 0x8f6a000u
@@ -57,14 +56,6 @@ static unsigned g_nbuf(void) {
 int m2inj_wait_launch_s = -1;
 #define WAIT_REG_S 90
 
-typedef struct app_info {
-    uint32_t app_id;
-    uint64_t unknown1;
-    uint32_t app_type;
-    char title_id[10];
-    char unknown2[0x3c];
-} app_info_t;
-int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
 
 #ifdef M2INJ_LOG
 /* the one payload (native/one) defines this: every m2inj line also goes to its loader log, which players can read */
@@ -88,47 +79,15 @@ static void sleep_ms(long ms) {
     struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
     nanosleep(&ts, NULL);
 }
-static void raise_rights(void) {
-    static const uint8_t caps[16] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-                                     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
-    const pid_t self = getpid();
-    if (kernel_get_ucred_authid(self) != AUTHID_DEBUGGER) {
-        (void)kernel_set_ucred_authid(self, AUTHID_DEBUGGER);
-        (void)kernel_set_ucred_caps(self, caps);
-    }
-}
-static pid_t find_game(void) {
-    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
-    size_t len = 0;
-    if (sysctl(mib, 4, NULL, &len, NULL, 0) != 0 || len == 0)
-        return -1;
-    len += len / 4;
-    uint8_t *buf = malloc(len);
-    if (!buf || sysctl(mib, 4, buf, &len, NULL, 0) != 0) {
-        free(buf);
-        return -1;
-    }
-    pid_t found = 0;
-    for (uint8_t *p = buf; p + sizeof(int) <= buf + len;) {
-        const struct kinfo_proc *ki = (const struct kinfo_proc *)p;
-        if (ki->ki_structsize <= 0)
-            break;
-        app_info_t ai;
-        memset(&ai, 0, sizeof(ai));
-        if (sceKernelGetAppInfo(ki->ki_pid, &ai) == 0 && strstr(ki->ki_comm, "eboot") != NULL) {
-            const char *t = gta_title_in(&ai, sizeof(ai));
-            if (t) {
-                found = ki->ki_pid;
-                static const char *said;
-                if (t != said) /* once per title: which one this copy is, for a report */
-                    out("the game is running under title ID %s (pid %d)\n", t, (int)ki->ki_pid);
-                said = t;
-            }
-        }
-        p += ki->ki_structsize;
-    }
-    free(buf);
-    return found;
+/* find_game (find_game.h), and once per title: which one this copy is, for a report */
+static pid_t find_game_say(void) {
+    static const char *said;
+    const char *t = said;
+    const pid_t pid = find_game_title(&t);
+    if (pid > 0 && t != said)
+        out("the game is running under title ID %s (pid %d)\n", t, (int)pid);
+    said = t;
+    return pid;
 }
 /* While no PPSA38500 game is found: name what does run, once per title ID - a game under another title ID (another
  * region, a repack) or ours under another process name would otherwise be a silent wait. Read-only. */
@@ -489,7 +448,7 @@ int main(void) {
     pid_t seen_pid = 0;
     int seen_at = 0;
     for (int i = 0; (forever || i < iters) && !hooked; i++) {
-        pid_t pid = find_game();
+        pid_t pid = find_game_say();
         if (pid <= 0 && i % (2000 / POLL_MS) == 0)
             report_other_games();
         if (pid > 0 && pid != seen_pid) {

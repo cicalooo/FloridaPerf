@@ -41,6 +41,7 @@
 #include "reg_shared.h" /* the reghook's struct: read mod_region (the pre-allocated module region) */
 int64_t sceKernelGetDirectMemorySize(void); /* libkernel: base PS5 or Pro (the flip-hook pool) */
 #include "proc_write.h"
+#include "find_game.h"
 
 /* the embedded ps5vk module (mod-native.elf) as a raw binary object (ld -r -b binary) */
 extern const unsigned char _binary_vk_bin_start[];
@@ -55,8 +56,6 @@ extern const unsigned char _binary_lossless_bin_start[];
 extern const unsigned char _binary_lossless_bin_end[];
 #endif
 
-#define TITLE_ID "PPSA38500"
-#define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
 #define VA_SF_STUB 0x8f69210u
 #define VA_SF_GOT 0xa3eb6c0u
 #define VA_CAVE 0x8f6b000u
@@ -164,14 +163,6 @@ typedef struct {
 
 static uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) & ~(a - 1); }
 
-typedef struct app_info {
-    uint32_t app_id;
-    uint64_t unknown1;
-    uint32_t app_type;
-    char title_id[10];
-    char unknown2[0x3c];
-} app_info_t;
-int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
 
 #ifdef M3B3C_LOG
 /* the one payload (native/one) defines this: every line also goes to its loader log, which players can read */
@@ -198,42 +189,6 @@ static int g_verdict = 1;
 static void sleep_ms(long ms) {
     struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
     nanosleep(&ts, NULL);
-}
-static void raise_rights(void) {
-    static const uint8_t caps[16] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-                                     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
-    const pid_t self = getpid();
-    if (kernel_get_ucred_authid(self) != AUTHID_DEBUGGER) {
-        (void)kernel_set_ucred_authid(self, AUTHID_DEBUGGER);
-        (void)kernel_set_ucred_caps(self, caps);
-    }
-}
-static pid_t find_game(void) {
-    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
-    size_t len = 0;
-    if (sysctl(mib, 4, NULL, &len, NULL, 0) != 0 || len == 0)
-        return -1;
-    len += len / 4;
-    uint8_t *buf = malloc(len);
-    if (!buf || sysctl(mib, 4, buf, &len, NULL, 0) != 0) {
-        free(buf);
-        return -1;
-    }
-    pid_t found = 0;
-    for (uint8_t *p = buf; p + sizeof(int) <= buf + len;) {
-        const struct kinfo_proc *ki = (const struct kinfo_proc *)p;
-        if (ki->ki_structsize <= 0)
-            break;
-        app_info_t ai;
-        memset(&ai, 0, sizeof(ai));
-        if (sceKernelGetAppInfo(ki->ki_pid, &ai) == 0 && strstr(ki->ki_comm, "eboot") != NULL)
-            for (size_t o = 0; o + 9 <= sizeof(ai); o++)
-                if (memcmp((const char *)&ai + o, TITLE_ID, 9) == 0)
-                    found = ki->ki_pid;
-        p += ki->ki_structsize;
-    }
-    free(buf);
-    return found;
 }
 static int proc_stopped(pid_t pid) {
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid};
@@ -356,8 +311,6 @@ int main(void) {
             out("wrote /data/ps5-lsfg/Lossless.dll (%zu bytes)\n", off);
         }
     }
-#else
-    out("using the Lossless.dll already in /data/ps5-lsfg (not embedded in this build)\n");
 #endif
 
     /* ---- parse the ELF header ---- */

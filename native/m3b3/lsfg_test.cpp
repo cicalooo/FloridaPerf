@@ -386,7 +386,7 @@ static volatile int64_t g_handle = -1;
 static int32_t g_rate_rc = 1, g_rate_restore_rc = 1; /* 1 = not called yet */
 /* the game's own flip rate, restored when the loop stops: 1 = its 30 fps lock at 60 Hz;
  * loop_label_inline.inc's measure_refresh sets 2 for a 40 fps base at 120 Hz */
-static int32_t g_game_flip_rate = 1;
+static int32_t game_flip_rate(void); /* loop_label_inline.inc */
 static int32_t g_reg_handle = -1; /* the game's VideoOut handle, from m2inj's struct (its RegisterBuffers2 call) */
 static uint64_t g_rate_calls = 0;
 static uint64_t g_last_flip_tsc = 0, g_limit_wait_ns = 0, g_limited = 0;
@@ -512,9 +512,9 @@ static void stop_loop(const char *why)
         return;
     g_stopped = true; /* the hook's limiter stops at once: the game paces itself again */
     g_loop_end_tsc = tsc();
-    /* the game's own lock back on the handle (30 Hz at 60, 40 at 120: g_game_flip_rate) */
+    /* the game's own lock back on the handle (30 Hz at 60, 40 at 120: game_flip_rate()) */
     if (g_handle >= 0)
-        g_rate_restore_rc = sceVideoOutSetFlipRate((int32_t)g_handle, g_game_flip_rate);
+        g_rate_restore_rc = sceVideoOutSetFlipRate((int32_t)g_handle, game_flip_rate());
     /* NOTE: no GOT restore. The RELRO lift worked once (install) but the second store
      * faulted (run 191246) - and the hook forwards flips harmlessly once stopped, so the
      * game keeps running with it installed. The GOT stays pointing at flip_hook forever. */

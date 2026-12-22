@@ -61,7 +61,7 @@ static inline int32_t pm_restore_rate(bool fps60, uint64_t period, uint64_t vb)
 {
     if (fps60)
         return 0;
-    const uint64_t iv = vb ? period / vb : 2;
+    const uint64_t iv = vb ? (period + vb / 2) / vb : 2; /* rounded: the two are updated one after the other */
     return (int32_t)(iv > 3 ? 2 : iv ? iv - 1 : 0);
 }
 

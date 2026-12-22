@@ -1,6 +1,6 @@
 """Set or clear one of the module's live flag directories on the console (/data/ps5-fg-<name>), or list them.
 The module polls them twice a second (loop_label_inline.inc poll_live_switches): onecmd (item 50: back to one command
-buffer), hidegens, gens0, gens1, gate, nosuspend, nobarrier, flow75/flow100 (read at start only), off (fg_toggle.py).
+buffer), hidegens, gens0, gens1, nosuspend, nobarrier, flow75/flow100 (read at start only), off (fg_toggle.py).
 usage: python -I fg_flag.py set NAME | clear NAME | list [--host <console-ip>]
 """
 import ftplib

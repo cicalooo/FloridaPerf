@@ -128,21 +128,18 @@ static const struct {
     {ST_G_PATCH, "patch-closefix-off", "leaves out \"Close game fix\" (on by default)"},
     {ST_G_PATCH, "patch-noblur-off", "Game patches > Motion blur: ON - the game's motion blur back (off by default)"},
     {ST_G_PATCH, "patch-novignette-off", "leaves out \"No vignette\" (on by default): dark corners at speed and when aiming"},
-    {ST_G_PATCH, "patch-nodarkedges-off", "leaves out \"No dark edges\" (on by default): the darkening at the screen's edges"},
-    {ST_G_PATCH, "patch-nodof-off", "leaves out \"No depth of field\" (on by default)"},
-    {ST_G_PATCH, "patch-nolensflare-off", "leaves out \"No lens flare\" (on by default)"},
     {ST_G_PATCH, "patch-lightgfx-off", "leaves out \"Lighter shadows\" (on by default on Base PS5; next launch)"},
     {ST_G_PATCH, "patch-seriess", "the game's own Xbox Series S settings values wherever this console's are higher (next launch)"},
     {ST_G_PATCH, "patch-seriess-low", "Series S settings one step lower: shorter draw distance, simpler shadows / effects (next launch)"},
     {ST_G_PATCH, "patch-seriess-off", "leaves out the Series S settings, whatever else is switched on (next launch)"},
-    {ST_G_PATCH, "patch-gamegfx", "Upscaling > Game graphics ON - own choices from /data/ps5-fg-game-graphics.txt (next launch)"},
+    {ST_G_PATCH, "patch-gamegfx", "the game's graphics settings from your own list, /data/ps5-fg-game-graphics.txt (next launch; no menu row)"},
     {ST_G_PATCH, "patch-seriesx", "the game's own Xbox Series X values: 10 rows lower, 2 raised with the gfx-up fuse (next launch)"},
-    {ST_G_PATCH, "patch-gamegfx-full", "with Game graphics ON, the full list (99 members noted, Textures / Post and more pages; next launch)"},
+    {ST_G_PATCH, "patch-gamegfx-full", "with patch-gamegfx, the full list (99 members noted, Textures / Post and more pages; next launch)"},
     {ST_G_DIAG, "test-gamegfx-untested", "TEST: the full list's untested rows too (texture quality, people textures, hair memory, ...)"},
     {ST_G_DIAG, "test-preset-key-x", "TEST: the start-up asks for the Series X key, the base preset again on a miss"},
     {ST_G_DIAG, "test-preset-keys", "TEST: the module lists the keys of the game's preset file (/data/ps5-fg-preset-keys.txt)"},
     {ST_G_DIAG, "test-preset-key-s", "TEST: the start-up asks the preset file for the Series S key (next launch)"},
-    {ST_G_PATCH, "patch-gfxtab", "Upscaling > Graphics menu: the game's hidden Graphics page as a Settings tab (next launch)"},
+    {ST_G_PATCH, "patch-gfxtab", "the game's hidden Graphics page as a Settings tab (next launch; no menu row)"},
     {ST_G_DIAG, "patch-gfxprobe", "graphics settings probe, values to ps5-gfxset.txt (next launch, reads only)"},
     {ST_G_DIAG, "gfxset-shots", "a screenshot to /data/ps5-fg-compare after each graphics setting change the probe sees"},
     /* m3b3/menu.inc + one/sensors.inc, one/ps5fg.c, native/auto */
@@ -160,7 +157,6 @@ static const struct {
     {ST_G_DIAG, "hidegens", "only the real frames are shown, the generation keeps running (A/B)"},
     {ST_G_DIAG, "onecmd", "back to one command buffer in place of the ring (A/B)"},
     {ST_G_DIAG, "nobarrier", "driver: no barrier after each compute dispatch"},
-    {ST_G_DIAG, "gate", "the chain gate (off by default: with the GPU saturated it never opened in time)"},
     {ST_G_DIAG, "capture", "frame capture: the next frames shown go to /data/ps5-cap-*.raw (once per appearance)"},
     {ST_G_DIAG, "replay", "the replay capture (native/tools/replay)"},
     {ST_G_DIAG, "dcbdump", "one dump of what the game submits to the GPU for a frame (the module removes it)"},
@@ -218,7 +214,6 @@ static const struct {
  * folder itself), and every log, lock, list, image or package (by its ending). */
 static int st_not_switch(const char *name) {
     static const char *const SAME[] = {"patches", "presets", "autoarm", "auto-stop", "guard", "armed", "auto",
-                                       "preset-auto" /* the one-time request for the menu's AUTO preset (profiles.inc) */,
                                        "compare" /* FSR4 fork: the comparison kit's pictures (fsr4/fsr4_f4k.inc) */};
     static const char *const END[] = {".txt", ".pid", ".bin", ".img", ".bak", ".tmp", ".raw", ".zip",
                                       ".elf", ".xml", ".log", ".dll", ".png", ".json", ".applied"};
@@ -452,7 +447,6 @@ static int st_apply_edit(const char *when) {
         out("settings: settings.txt was edited (%s) - turned on:%s; turned off:%s%s\n", when, on[0] ? on : " none",
             off[0] ? off : " none", failed ? "; some could not be changed (above)" : "");
         fg_edit_applied = 1; /* profiles.inc: a choice - no AUTO over it, no automatic profile after it */
-        fg_auto_request_drop("settings.txt was edited");
     } else
         out("settings: settings.txt was edited (%s), but every switch it names is already as it asks%s\n", when,
             failed ? " or could not be changed (above)" : "");

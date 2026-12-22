@@ -6,7 +6,7 @@ and report real fps, generated frames/s and frames on screen/s from the counter 
 elapsed_ms). The flags are put back as they were found at the end (so ps5-fg-nosuspend stays on).
 
 usage: python -I fg_measure.py [modes...] [--window 15] [--settle 4] [--host <console-ip>]
-modes: gens2 (default, no flags), gens1, gens0, gate (gens2 + the gate)
+modes: default (no flags), gens1, gens0
 """
 import argparse
 import ftplib
@@ -17,13 +17,13 @@ import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # localcfg is next to this script (-I leaves it off sys.path)
 import localcfg  # noqa: E402 - console address and local paths: env vars or native/tools/local.json (not in git)
 
-FLAGS = {"gens2": [], "gens1": ["ps5-fg-gens1"], "gens0": ["ps5-fg-gens0"], "gate": ["ps5-fg-gate"],
+FLAGS = {"default": [], "gens1": ["ps5-fg-gens1"], "gens0": ["ps5-fg-gens0"],
          "nosuspend": ["ps5-fg-nosuspend"], "nobarrier": ["ps5-fg-nobarrier"],
          "nosusp+nobar": ["ps5-fg-nosuspend", "ps5-fg-nobarrier"]}
 ALL = sorted({f for fl in FLAGS.values() for f in fl})
 
 ap = argparse.ArgumentParser()
-ap.add_argument("modes", nargs="*", default=["gens2", "gens0", "gens1", "gate"])
+ap.add_argument("modes", nargs="*", default=["default", "gens0", "gens1"])
 ap.add_argument("--window", type=float, default=15.0)
 ap.add_argument("--settle", type=float, default=4.0)
 ap.add_argument("--host", default=None, help="the console's address (default: PS5_HOST or native/tools/local.json)")

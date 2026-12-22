@@ -41,13 +41,12 @@
 #include "reg_shared.h"
 #include "alloc_shared.h"
 #include "proc_write.h"
-#include "../m2r/gta_titles.h"
+#include "../m2r/find_game.h"
 
 int m2inj_main(void);
 extern int m2inj_wait_launch_s; /* m2inj.c: seconds to wait for the launch, < 0 = no limit */
 int m3b3c_main(void);
 
-#define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
 #define VA_REG_DATA 0xe7c6000u            /* m2inj's reg_shared */
 #define VA_APPLY_SLOT (0xa34c4e0u + 13u * 8u)      /* the fallback upscaler's vtable, slot 13 = apply (mvview.inc) */
 #define VA_APPLY_ORIG 0x62eae60u
@@ -99,14 +98,6 @@ _Static_assert(VA_ALLOC_DATA + sizeof(struct alloc_shared) <= VA_COUNT, "alloc_s
 _Static_assert(VA_STUB + STUB_LEN <= VA_STUB_PSSR && VA_STUB_PSSR + STUB_LEN <= VA_STUB_END,
                "stubs do not fit the cave gap");
 
-typedef struct app_info {
-    uint32_t app_id;
-    uint64_t unknown1;
-    uint32_t app_type;
-    char title_id[10];
-    char unknown2[0x3c];
-} app_info_t;
-int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
 
 static void out(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void out(const char *fmt, ...) {
@@ -196,41 +187,6 @@ static int debugger_port_taken(void) {
     const int e = errno;
     close(s);
     return r != 0 && e == EADDRINUSE;
-}
-static void raise_rights(void) {
-    static const uint8_t caps[16] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-                                     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
-    const pid_t self = getpid();
-    if (kernel_get_ucred_authid(self) != AUTHID_DEBUGGER) {
-        (void)kernel_set_ucred_authid(self, AUTHID_DEBUGGER);
-        (void)kernel_set_ucred_caps(self, caps);
-    }
-}
-static pid_t find_game(void) {
-    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
-    size_t len = 0;
-    if (sysctl(mib, 4, NULL, &len, NULL, 0) != 0 || len == 0)
-        return -1;
-    len += len / 4;
-    uint8_t *buf = malloc(len);
-    if (!buf || sysctl(mib, 4, buf, &len, NULL, 0) != 0) {
-        free(buf);
-        return -1;
-    }
-    pid_t found = 0;
-    for (uint8_t *p = buf; p + sizeof(int) <= buf + len;) {
-        const struct kinfo_proc *ki = (const struct kinfo_proc *)p;
-        if (ki->ki_structsize <= 0)
-            break;
-        app_info_t ai;
-        memset(&ai, 0, sizeof(ai));
-        if (sceKernelGetAppInfo(ki->ki_pid, &ai) == 0 && strstr(ki->ki_comm, "eboot") != NULL &&
-            gta_title_in(&ai, sizeof(ai)))
-            found = ki->ki_pid;
-        p += ki->ki_structsize;
-    }
-    free(buf);
-    return found;
 }
 static int proc_stopped(pid_t pid) {
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid};
@@ -629,7 +585,7 @@ static int switch_is_normal(const char *sw) {
     static const char *const SAME[] = {"patches",     "presets",      "loader.txt", "loader-prev.txt", "auto.txt",
                                        "auto.pid",    "autoarm",      "armed.pid",  "events.txt",      "sensors.txt",
                                        "m2inj.txt",   "pad.txt",      "preset-list.txt", "xml-list.txt", "uimask-ok.txt",
-                                       "profile.txt", "preset-auto", "quiet",
+                                       "profile.txt", "quiet",
                                        "status.txt",  "status.txt.tmp"}; /* the FG status file for overlays */
     static const char *const START[] = {"flow", "patch-", "xml-", "profile-"};
     for (size_t i = 0; i < sizeof(FG_SETTINGS) / sizeof(FG_SETTINGS[0]); i++)
@@ -682,8 +638,8 @@ static void report_switches(void) {
     }
     closedir(d);
     if (n)
-        out("NOTE: diagnostic switches are set in /data (ps5-fg-*):%s - remove them with setup_console.py --flags clear "
-            "<name> unless you mean to test them\n", list);
+        out("NOTE: diagnostic switches are set in /data (ps5-fg-*):%s - remove them in /data/ps5-fg/settings.txt "
+            "unless you mean to test them\n", list);
 }
 
 int main(void) {

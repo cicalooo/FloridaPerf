@@ -1,14 +1,14 @@
 /* menu_draw.h - the in-game menu's look and its compositing, with no console dependencies: menu.inc runs it on the
  * console, menu_preview.cpp on a PC (the same code, so a preview shows what the TV will).
  *
- * The menu owns a 1024 x 1152 region flush at the right edge of the screen, 8 x 9 of the display buffers' 64KB_R_X
+ * The menu owns a 768 x 896 region flush at the right edge of the screen, 6 x 7 of the display buffers' 64KB_R_X
  * tiles (128 x 128 texels each, 64 KiB contiguous; a texel's byte offset in its tile is dx(x) ^ dy(y)).
  *   md_render:     draws the menu into a canvas (premultiplied RGBA, 16 bits a channel).
  *   md_convert:    the canvas -> the region in tile order, premultiplied, in the display format: RGBA8 (alpha in the
  *                  top byte) for SDR; packed 2:10:10:10 PQ BT.2020 (1.0 = 203 cd/m2) plus an alpha byte a texel for HDR.
  *   md_copy_frame: a whole frame copied into a display buffer (streaming stores), the region's tiles blended with the
  *                  menu on the way (dst = menu + frame * (1 - alpha)); the display buffer itself is never read.
- * Minimalistic monochrome theme (deep charcoal glass, crisp hairlines, slate typography, cool ice accent).
+ * One look for the menu and the stats card: a small glass card, hairlines, bold capitals, cyan for what is on.
  * Text: DejaVu Sans (menu_font.h, gen_menu_font.py; license third_party/dejavu-fonts/LICENSE). */
 #pragma once
 #include <immintrin.h>
@@ -26,23 +26,23 @@
 #include "fan_switch.h"
 #endif
 
-#define MD_W 1024
-#define MD_H 1152
-#define MD_INSET 20
-#define MD_RAD 20
-#define MD_L 88 /* keeps MD_W - 2 * MD_L == 848 px for 2-line help strings */
-#define MD_ROW_H 98
-#define MD_Y0 (MD_INSET + 272)
+#define MD_W 768
+#define MD_H 896
+#define MD_X0 44.f /* the card's sides in the region: 20 px from the screen's right edge */
+#define MD_X1 748.f
+#define MD_PAD 24.f
+#define MD_TEXT_W (MD_X1 - MD_X0 - 2.f * MD_PAD) /* 656 px of text */
+#define MD_HEAD_H 54.f
+#define MD_ROW_H 50.f
+#define MD_HELP_N 3 /* help lines the card has room for */
+#define MD_HELP_LH 34.f
 #define MD_BUF_TPR 30u            /* tiles in a display-buffer row (3840 / 128) */
-#define MD_TW 8u
-#define MD_TH 9u
-#define MD_TX0 (MD_BUF_TPR - MD_TW) /* 22u (x = 2816..3840): flush right edge of 4K canvas */
-#define MD_TY0 4u                 /* its first tile row (y 512: centred vertically on 2160 lines) */
+#define MD_TW 6u
+#define MD_TH 7u
+#define MD_TX0 (MD_BUF_TPR - MD_TW) /* 24u (x = 3072..3840): flush right edge of 4K canvas */
+#define MD_TY0 5u                 /* its first tile row (y 640: centred vertically on the buffers' 2176 lines) */
 #define MD_TILES (MD_TW * MD_TH)
 #define MD_TILE_TEXELS 16384u
-#ifndef MD_VERSION
-#define MD_VERSION "FLORIDAPERF"
-#endif
 #ifndef G6_FSR3
 #define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
 #endif
@@ -172,13 +172,6 @@ static const char *const MD_UPS_HELP[UPS_COUNT] = {
     "FSR4.1 LITE (fast student network) over GAME TAA.\nStarts at the next game launch: it needs memory.",
     "FSR4.1 FULL (full FP16 network): higher GPU cost.\nStarts at the next game launch: it needs memory.",
     "PSSR, kept on this PS5 Pro (/data/ps5-fg-keep-pssr).\nShown only: it cannot be changed here."};
-/* a Pro's Upscaler row (IT_TAAMODE shown as "Upscaler"): PSSR 35% or GAME TAA, changed at the next launch */
-static const char *const MD_UPS_PRO_NEXT_HELP[2] = {
-    "PSSR 35% at the next launch: restart the game to apply.\nGAME TAA runs until then.",
-    "GAME TAA at the next launch: restart the game to apply.\nPSSR 35% runs until then."};
-/* the Render resolution row while a Pro runs PSSR */
-static const char *const MD_RENDER_PSSR_PRO_HELP =
-    "PSSR 35% renders at its own 1344x756. Pick GAME TAA\nabove (next launch) to change the render resolution.";
 /* OFF picked while a lower render runs and the game's reset did not take the launch render back */
 static const char *const MD_UPS_STUCK_HELP =
     "OFF at the next launch: the render could not go back\nwhile the game runs. Restart the game to apply.";
@@ -186,70 +179,69 @@ static const char *const MD_RENDER_OFF_HELP =
     "Upscaler OFF: the game renders as it launched. Pick\nGAME TAA above to change the render resolution.";
 /* 0 main, 1 tuning, 2 game patches, 3 unused, 4 upscaling */
 #define MD_PAGES 5
-#define MD_MAX_ITEMS 10 /* rows on a page, at most (F4r: the upscaling page's ninth, 72 px a row; the merge of v0.9: the game patches page's tenth in F4 builds, 64 px a row) */
+#define MD_MAX_ITEMS 10 /* rows on a page, at most */
 #define MD_MAX_VALS 16
 struct md_item
 {
-    const char *icon, *label;
+    const char *label;
     int nvals;                     /* the values a press steps through; 0: an action row */
     const char *vals[MD_MAX_VALS]; /* vals[nvals], when set: shown only (see above) */
-    const char *help;              /* one or two lines ('\n') */
-    bool info = false;             /* an action row that only tells something: no chevron */
+    const char *help;              /* wrapped to the card ('\n' is a space), MD_HELP_N lines at most */
     bool greyed = false;           /* shown, not changeable now (help says why) */
 };
 static const char *const MD_GEN_NAMES[2] = {"FSR3", "MOTION"};
 static const md_item MD_IT[IT_COUNT] = {
-    {"★", "Preset", 0, {}, ""},
-    {"⚡", "Mode", 3, {"60FPS+", "60FPS", "OFF", "OTHER"}, ""},
-    {"✦", "Generator", 2, {"FSR3", "MOTION"}, ""},
-    {"◈", "Sharpness", 4, {"OFF", "LOW", "MED", "HIGH"},
+    {"Preset", 0, {}, ""},
+    {"Mode", 3, {"60FPS+", "60FPS", "OFF", "OTHER"}, ""},
+    {"Generator", 2, {"FSR3", "MOTION"}, ""},
+    {"Sharpness", 4, {"OFF", "LOW", "MED", "HIGH"},
      "FidelityFX RCAS sharpening on real & generated frames.\nSkips HUD elements. Applies at once in 120 Hz HDR."},
-    {"☀", "Color & contrast", 4, {"OFF", "SUBTLE", "VIVID", "CINEMA"},
+    {"Color", 4, {"OFF", "SUBTLE", "VIVID", "CINEMA"},
      "Vibrance & highlight-safe contrast in the RCAS pass.\nApplies at once in HDR (free when RCAS is on)."},
-    {"☰", "Tuning", 0, {}, "HUD masks, Anti-Lag, adaptive 30→60 fallback, menu\nfps, fan curve - and saving your own preset."},
-    {"⚙", "Patches", 0, {}, "Stats overlay, blur, intro logos, weather, FOV,\nand auto-launch patches. Built in."},
-    {"▣", "HUD", 3, {"DETECT", "ALWAYS", "SOFT", "OTHER"}, ""},
-    {"▦", "UI masks", 3, {"ON", "OFF", "SHOW"},
+    {"Tuning", 0, {}, "HUD masks, Anti-Lag, adaptive 30→60 fallback, menu\nfps, fan curve - and saving your own preset."},
+    {"Patches", 0, {}, "Stats overlay, blur, intro logos, weather, FOV,\nand auto-launch patches. Built in."},
+    {"HUD", 3, {"DETECT", "ALWAYS", "SOFT", "OTHER"}, ""},
+    {"UI masks", 3, {"ON", "OFF", "SHOW"},
      "ON: the game’s own UI layer keeps all HUD and subtitles\nsharp. OFF: the HUD setting above. SHOW tints it."},
-    {"✂", "Scene changes", 2, {"REAL", "BLEND", "MIXED"},
+    {"Scene changes", 2, {"REAL", "BLEND", "MIXED"},
      "Menus, pauses and camera cuts: REAL shows the real\nframe, BLEND generates frames across them anyway."},
-    {"⚡", "Adaptive fallback", 2, {"OFF", "ON"},
+    {"Adaptive fallback", 2, {"OFF", "ON"},
      "60FPS+ only: drops to even 60FPS in heavy areas, then\nreturns when free. OFF by default (VRR smooths dips)."},
-    {"▦", "Menus frame rate", 3, {"OFF", "60", "120"},
+    {"Menus frame rate", 3, {"OFF", "60", "120"},
      "Pause & map menus: stops frame generation and lets the\nmenu run cleanly at 60 or 120 Hz. Applies at once."},
-    {"✚", "Save as preset", 0, {}, ""},
-    {"▤", "Overlay", 2, {"OFF", "ON"},
+    {"Save as preset", 0, {}, ""},
+    {"Overlay", 2, {"OFF", "ON"},
      "FloridaPerf Stats card under the top-left HUD:\nfps, 1% low, frametime graph, temps, fan & power."},
-    {"≈", "Motion blur", 2, {"ON", "OFF"}, "OFF (default): no blur smearing the generated frames.\nApplies at the next launch."},
-    {"⇥", "Skip intro logos", 2, {"OFF", "ON"},
+    {"Motion blur", 2, {"ON", "OFF"}, "OFF (default): no blur smearing the generated frames.\nApplies at the next launch."},
+    {"Skip intro logos", 2, {"OFF", "ON"},
      "Skips startup intro logos.\nApplies at the next launch."},
-    {"☀", "Dynamic weather", 2, {"OFF", "ON"},
+    {"Dynamic weather", 2, {"OFF", "ON"},
      "Enables rain, clouds & storms instead of always sunny.\nExperimental. Applies at the next launch."},
-    {"⚡", "Auto-launch", 2, {"ON", "OFF"},
+    {"Auto-launch", 2, {"ON", "OFF"},
      "With the auto-launcher ELF. OFF: launches run without\nframe generation until it is started again."},
-    {"◷", "Render resolution", 3, {"1440P", "1080P", "720P"},
+    {"Render resolution", 3, {"1440P", "1080P", "720P"},
      "Upscaled to 1440p HDR on Base PS5: 1080P balances fps\nand clarity, 720P maximizes headroom. At once."},
-    {"▦", "Upscaling", 0, {}, "FSR4 / Game TAA upscaler, render resolution,\ngraphics mode (PS5 / Performance), and texture LOD."},
-    {"✦", "Upscaler", MD_UPS_PICK, {}, ""},
-    {"⚡", "Anti-Lag", 2, {"OFF", "ON"},
+    {"Upscaling", 0, {}, "FSR4 / Game TAA upscaler, render resolution,\ngraphics mode (PS5 / Performance), and texture LOD."},
+    {"Upscaler", MD_UPS_PICK, {}, ""},
+    {"Anti-Lag", 2, {"OFF", "ON"},
      "Paces controller input just before GPU/frame deadlines\n(-11 to -20 ms latency, no FPS drop). Applies at once."},
-    {"≋", "FSR4 jitter", 4, {"BOTH FLIPPED", "GAME", "X FLIPPED", "Y FLIPPED"},
+    {"FSR4 jitter", 4, {"BOTH FLIPPED", "GAME", "X FLIPPED", "Y FLIPPED"},
      "FSR4 jitter sign. BOTH FLIPPED is the default.\nApplies at once."},
-    {"☀", "FSR4 exposure", 2, {"SMOOTH", "STEP"},
+    {"FSR4 exposure", 2, {"SMOOTH", "STEP"},
      "SMOOTH: FSR4 exposure follows scene with no reset.\nSTEP: resets on each step. Applies at once."},
-    {"⚡", "Game TAA under FSR4", 2, {"RUN", "SKIP"},
+    {"Game TAA under FSR4", 2, {"RUN", "SKIP"},
      "SKIP (recommended): saves ~1-1.5 ms GPU under FSR4.\nAuto-safe on Focus/effects; brief ghost if turned off."},
-    {"↻", "Keep after restart", 2, {"OFF", "ON"},
+    {"Keep after restart", 2, {"OFF", "ON"},
      "ON: upscaling picks return at launch without manual\nswitching."},
-    {"◈", "Texture detail", 2, {"OFF", "AUTO"},
+    {"Texture detail", 2, {"OFF", "AUTO"},
      "The game’s own texture LOD bias. AUTO keeps textures\ncrisp for the chosen render resolution. At once."},
-    {"▦", "Graphics", 2, {"PS5 MODE", "PERFORMANCE"},
+    {"Graphics", 2, {"PS5 MODE", "PERFORMANCE"},
      "PS5 MODE: stock PS5 graphics. PERFORMANCE: lowered\nsettings for Base PS5 headroom. Applies next launch."},
-    {"◉", "Field of view", 5, {"OFF", "110 %", "120 %", "130 %", "140 %"},
+    {"Field of view", 5, {"OFF", "110 %", "120 %", "130 %", "140 %"},
      "Wider third-person camera field of view.\nFirst person unchanged. Applies at the next launch."},
-    {"☀", "Story weather", 2, {"OFF", "ON"},
+    {"Story weather", 2, {"OFF", "ON"},
      "Matches season to the story chapter instead of winter.\nNext launch; disables Dynamic weather."},
-    {"≋", "Fan", FAN_NVALS, {"AUTO", "70°C", "65°C", "60°C", "55°C", "50°C"},
+    {"Fan", FAN_NVALS, {"AUTO", "70°C", "65°C", "60°C", "55°C", "50°C"},
      "Lower: the fan spins up earlier - cooler and louder.\nAUTO: console default (77 C)."},
 };
 static_assert(FAN_NVALS == 6, "the Fan row's values are k_fan_names");
@@ -417,9 +409,6 @@ struct md_view
     int sel;
     int vals[MD_MAX_ITEMS]; /* the page's values, a row each */
     int real_fps, gen_fps;  /* < 0: still measuring */
-    bool hdr;
-    int ups;
-    bool ups_live;
 };
 static inline const md_item *md_page_items(int page, int *count)
 {
@@ -440,7 +429,6 @@ struct md_rgb
 };
 static const md_rgb MD_WHITE = {255, 255, 255};
 static const md_rgb MD_ACCENT = {142, 200, 255}; /* minimalist cool ice accent */
-static const md_rgb MD_MUTED = {148, 154, 166};
 
 static inline float md_clip01(float v)
 {
@@ -481,10 +469,6 @@ static inline float md_exp(float x)
     } s;
     s.u = (uint32_t)(i + 127) << 23;
     return p * s.v;
-}
-static inline md_rgb md_mix(md_rgb a, md_rgb b, float t)
-{
-    return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
 }
 /* the canvas being drawn: the menu (MD_W x MD_H), stats card (SO_W x SO_H), or banner (MS_W x MS_H) */
 static int g_md_cw = MD_W, g_md_ch = MD_H;
@@ -578,8 +562,8 @@ static const char *md_fit(int font, const char *s, float w, char *out, size_t ca
     }
     return "...";
 }
-/* a row's label in capitals, as the values and titles are (2026-12-03: every text of the menu but the two help lines
- * is in capitals). ASCII letters only: the bytes of a longer UTF-8 character are left as they are. Rows built at run
+/* a row's label in capitals, as the values and titles are (2026-12-03: every text of the menu but the help is in
+ * capitals). ASCII letters only: the bytes of a longer UTF-8 character are left as they are. Rows built at run
  * time (presets, the players' XML patches) come through here too. */
 static const char *md_caps(const char *s, char *out, size_t cap)
 {
@@ -626,17 +610,6 @@ static float md_text(uint16_t *cv, int font, float x, float y, const char *s, md
 }
 
 /* ---- shapes ---- */
-static void md_dot(uint16_t *cv, float cx, float cy, md_rgb k, float r)
-{
-    int x0 = (int)(cx - r - 2), y0 = (int)(cy - r - 2), x1 = (int)(cx + r + 3), y1 = (int)(cy + r + 3);
-    md_box(x0, y0, x1, y1);
-    for (int y = y0; y < y1; y++)
-        for (int x = x0; x < x1; x++)
-        {
-            const float dx = (float)x + 0.5f - cx, dy = (float)y + 0.5f - cy;
-            md_over(md_px(cv, x, y), k, md_clip01(r + 0.5f - md_sqrt(dx * dx + dy * dy)));
-        }
-}
 /* a horizontal hairline at y (anti-aliased over w px), between x0 and x1 (exclusive, pixel centres) */
 static void md_hline(uint16_t *cv, float yl, float w, float xa, float xb, md_rgb k, float amul)
 {
@@ -674,173 +647,6 @@ static void md_capsule(uint16_t *cv, float cx, float cy, float hw, float hh, flo
             if (stroke_a > 0.f)
                 md_over(c, k, md_clip01(1.f - md_abs(d + stroke_w) / stroke_w) * stroke_a);
         }
-}
-
-/* ---- the menu (minimalistic charcoal + ice-accent theme, right-aligned) ---- */
-static void md_render(uint16_t *cv, const md_view &v)
-{
-    g_md_cw = MD_W, g_md_ch = MD_H;
-    const float cx = MD_W / 2.f, cy = MD_H / 2.f, hw = MD_W / 2.f - MD_INSET, hh = MD_H / 2.f - MD_INSET;
-    const md_rgb BODY0 = {14, 15, 19}, BODY1 = {10, 11, 14};
-    for (int y = 0; y < MD_H; y++)
-    {
-        const float py = (float)y + 0.5f;
-        const md_rgb body = md_mix(BODY0, BODY1, py / MD_H);
-        uint16_t in[4] = {0, 0, 0, 0};
-        md_over(in, body, 0.92f);
-        uint16_t *const row = md_px(cv, 0, y);
-        auto edge = [&](int x) {
-            const float px = (float)x + 0.5f;
-            const float d = md_sd_rrect(px, py, cx, cy, hw, hh, MD_RAD);
-            if (d < -3.0f)
-                return false;
-            uint16_t *c = row + 4 * x;
-            c[0] = c[1] = c[2] = c[3] = 0;
-            if (d > 64.f)
-                return true;
-            if (d > 0.f)
-                md_over(c, md_rgb{0, 0, 0}, 0.40f * md_exp(-d / 8.f));
-            const float inside = md_clip01(0.5f - d);
-            if (inside > 0.f)
-                md_over(c, body, inside * 0.92f);
-            md_over(c, MD_WHITE, md_clip01(1.f - md_abs(d + 0.75f) / 0.75f) * 0.16f);
-            return true;
-        };
-        int x0 = 0;
-        while (x0 < MD_W && edge(x0))
-            x0++;
-        if (x0 == MD_W)
-            continue;
-        int x1 = MD_W - 1;
-        while (x1 > x0 && edge(x1))
-            x1--;
-        for (int x = x0; x <= x1; x++)
-            memcpy(row + 4 * x, in, 8);
-    }
-
-    /* header: crisp monochrome title, subtle page subtitle, live telemetry chips */
-    const float L = MD_L;
-    md_text(cv, MF_TITLE, L, MD_INSET + 40, "FLORIDAPERF", MD_WHITE, 2.f);
-    if (v.ups_live)
-    {
-        const bool is_f4 = v.ups == UPS_FSR4 || v.ups == UPS_FSR4FULL;
-        const char *ulab = v.ups == UPS_FSR4FULL ? "FSR4.1 FULL"
-                         : v.ups == UPS_FSR4     ? "FSR4.1 LITE"
-                         : v.ups == UPS_TAA      ? "GAME TAA"
-                         : v.ups == UPS_PSSR     ? "PSSR"
-                                                 : "NATIVE";
-        const float uy = MD_INSET + 62;
-        const float uw = md_text_w(MF_STAT, ulab, 1.5f);
-        const float ux = (MD_W - L) - uw;
-        md_dot(cv, ux - 18.f, uy + 14.f, is_f4 ? MD_ACCENT : md_rgb{96, 102, 114}, 5.5f);
-        md_text(cv, MF_STAT, ux, uy, ulab, is_f4 ? MD_ACCENT : MD_MUTED, 1.5f);
-    }
-    md_text(cv, MF_SUB, L + 2, MD_INSET + 140,
-            v.page == 4   ? "UPSCALING"
-            : v.page == 2 ? "PATCHES"
-            : v.page == 1 ? "TUNING"
-                          : "120 HZ · HDR",
-            MD_MUTED, 4.f);
-
-    {
-        const float y = MD_INSET + 200;
-        char s[32];
-        float x = L;
-        md_dot(cv, x + 7, y + 14, v.real_fps > 0 ? MD_WHITE : md_rgb{96, 102, 114}, 5.5f);
-        if (v.real_fps >= 0)
-            snprintf(s, sizeof(s), "%d REAL", v.real_fps);
-        else
-            snprintf(s, sizeof(s), "-- REAL");
-        x = md_text(cv, MF_STAT, x + 24, y, s, md_rgb{224, 228, 236}, 1.5f) + 42.f;
-        md_dot(cv, x + 7, y + 14, v.gen_fps > 0 ? MD_ACCENT : md_rgb{96, 102, 114}, 5.5f);
-        if (v.gen_fps >= 0)
-            snprintf(s, sizeof(s), "%d GEN", v.gen_fps);
-        else
-            snprintf(s, sizeof(s), "-- GEN");
-        x = md_text(cv, MF_STAT, x + 24, y, s, v.gen_fps > 0 ? md_rgb{212, 232, 250} : MD_MUTED, 1.5f) + 50.f;
-        md_text(cv, MF_STAT, x, y, v.hdr ? "HDR 10-BIT" : "SDR 8-BIT", MD_MUTED, 1.5f);
-    }
-    md_hline(cv, MD_INSET + 254, 1.0f, L, MD_W - L, MD_WHITE, 0.12f);
-
-    /* rows: flat architectural selection highlight + vertical accent indicator */
-    int count = 0;
-    const md_item *items = md_page_items(v.page, &count);
-    if (count > MD_MAX_ITEMS)
-        count = MD_MAX_ITEMS;
-    const float row_h = count > 9 ? 64.f : count > 8 ? 72.f : count > 7 ? 80.f : count > 6 ? 90.f : (float)MD_ROW_H;
-    for (int i = 0; i < count; i++)
-    {
-        const md_item &it = items[i];
-        const float ry = MD_Y0 + (float)i * row_h, rc = ry + row_h / 2.f;
-        const bool sel = i == v.sel;
-        if (sel)
-        {
-            const float chw = MD_W / 2.f - L + 18.f, chh = row_h / 2.f - 6.f;
-            md_capsule(cv, MD_W / 2.f, rc, chw, chh, 12.f, MD_WHITE, 0.f, 1.f, 0.08f, 0.20f, 1.f);
-            md_capsule(cv, L - 14.f, rc, 2.f, chh - 8.f, 2.f, MD_ACCENT, 0.f, 1.f, 0.95f, 0.f, 0.f);
-        }
-        else if (i < count - 1)
-            md_hline(cv, ry + row_h, 0.75f, L, MD_W - L, MD_WHITE, 0.05f);
-        const md_rgb ic = it.greyed ? md_rgb{86, 90, 100} : sel ? MD_ACCENT : md_rgb{136, 142, 154};
-        md_text(cv, MF_ICON, L + 4, rc - 30, it.icon, ic, 0.f);
-        const int lf = sel ? MF_ROWB : MF_ROW;
-        const md_rgb lc = it.greyed ? md_rgb{104, 108, 118} : sel ? MD_WHITE : md_rgb{214, 218, 226};
-        const float rx_end = MD_W - L, lx = L + 78;
-        char cut[128], caps[128];
-        const char *const label = md_caps(it.label, caps, sizeof(caps));
-        if (!it.nvals)
-        {
-            const bool chev = !it.info && strcmp(it.icon, "←") != 0;
-            md_text(cv, lf, lx, rc - 26, md_fit(lf, label, rx_end - (chev ? 44.f : 0.f) - lx, cut, sizeof(cut)), lc,
-                    0.f);
-            if (chev)
-                md_text(cv, MF_CHEV, rx_end - 26, rc - 34, "›", sel ? MD_WHITE : md_rgb{152, 158, 170}, 0.f);
-            continue;
-        }
-        int vi = v.vals[i];
-        const bool shown_only = vi == it.nvals && vi < MD_MAX_VALS && it.vals[vi] && it.vals[vi][0];
-        if (vi < 0 || (vi >= it.nvals && !shown_only))
-            vi = 0;
-        const char *s = it.vals[vi] ? it.vals[vi] : "";
-        const bool on = !shown_only && !it.greyed && strcmp(s, "OFF") != 0 && strcmp(s, "UNAVAILABLE") != 0;
-        const md_rgb col = on ? MD_ACCENT : MD_MUTED;
-        const float tw = md_text_w(MF_PILL, s, 2.f);
-        float pw = md_max(136.f, (float)(int)(tw + 56.f));
-        int lfw = lf;
-        if (sel && md_text_w(lf, label, 0.f) > rx_end - pw - 20.f - lx)
-        {
-            lfw = MF_ROW;
-            const float need = md_text_w(MF_ROW, label, 0.f);
-            if (need > rx_end - pw - 20.f - lx)
-                pw = (float)(int)md_max(tw + 48.f, rx_end - 20.f - lx - need);
-        }
-        const float pcx = rx_end - pw / 2.f;
-        md_text(cv, lfw, lx, rc - 26, md_fit(lfw, label, rx_end - pw - 20.f - lx, cut, sizeof(cut)), lc, 0.f);
-        md_capsule(cv, pcx, rc, pw / 2.f, 24.f, 10.f, col, 0.f, 1.f, on ? 0.14f : 0.04f,
-                   on ? (sel ? 0.85f : 0.50f) : (sel ? 0.28f : 0.14f), 1.f);
-        md_text(cv, MF_PILL, pcx - tw / 2.f, rc - 19, s, on ? MD_WHITE : MD_MUTED, 2.f);
-    }
-
-    /* help (up to two lines), minimalist footer with control hints only */
-    {
-        const char *h = (v.sel >= 0 && v.sel < count && items[v.sel].help) ? items[v.sel].help : "";
-        float y = MD_Y0 + (float)count * row_h + (count > 8 ? 14.f : 24.f);
-        for (int line = 0; line < 2 && *h; line++, y += 36.f)
-        {
-            md_text(cv, MF_HELP, L, y, h, md_rgb{156, 162, 174}, 0.f);
-            while (*h && *h != '\n')
-                h++;
-            if (*h == '\n')
-                h++;
-        }
-    }
-    const float yf = MD_H - MD_INSET - 54;
-    md_hline(cv, MD_H - MD_INSET - 78, 0.75f, L, MD_W - L, MD_WHITE, 0.08f);
-    md_text(cv, MF_FOOT, L, yf, "L1+R1  MENU", md_rgb{128, 134, 146}, 2.f);
-    const char *hint = v.page ? "○  BACK" : "○  CLOSE";
-    const float hw_ = md_text_w(MF_FOOT, hint, 2.f) + 34.f;
-    md_capsule(cv, MD_W - L - hw_ / 2.f, yf + 14.f, hw_ / 2.f, 20.f, 10.f, MD_WHITE, 0.f, 1.f, 0.04f, 0.18f, 1.f);
-    md_text(cv, MF_FOOT, MD_W - L - hw_ + 17.f, yf, hint, md_rgb{188, 194, 206}, 2.f);
 }
 
 /* ---- status banner (top right): transient startup / resolution notices ---- */
@@ -891,12 +697,113 @@ static void md_num(char *s, size_t n, int v, const char *unit)
         snprintf(s, n, "%d%s", v, unit);
 }
 /* text with a soft dark shadow (readable over translucent HUD panels); returns pen end */
-static float md_stext(uint16_t *cv, float x, float y, const char *s, md_rgb k, float sp = 0.f)
+static float md_stext(uint16_t *cv, float x, float y, const char *s, md_rgb k, float sp = 0.f, int font = MF_STAT)
 {
     g_md_text_a = 0.55f;
-    md_text(cv, MF_STAT, x + 1.5f, y + 1.5f, s, md_rgb{0, 0, 0}, sp);
+    md_text(cv, font, x + 1.5f, y + 1.5f, s, md_rgb{0, 0, 0}, sp);
     g_md_text_a = 1.f;
-    return md_text(cv, MF_STAT, x, y, s, k, sp);
+    return md_text(cv, font, x, y, s, k, sp);
+}
+
+/* ---- the menu ---- */
+static inline float md_card_h(int rows)
+{
+    return MD_HEAD_H + MD_ROW_H * (float)rows + 20.f + MD_HELP_LH * MD_HELP_N + 8.f;
+}
+/* a help text wrapped to the card's width, drawn from (x, y) down when cv is set; returns the lines it takes */
+static int md_help(uint16_t *cv, float x, float y, const char *h)
+{
+    char t[400], fit[200];
+    snprintf(t, sizeof(t), "%s", h);
+    for (char *c = t; *c; c++)
+        if (*c == '\n')
+            *c = ' ';
+    int n = 0;
+    for (char *line = t; line && *line; n++)
+    {
+        char *end = nullptr; /* where this line breaks: the last space it fits up to, or its first one */
+        if (md_text_w(MF_HELP, line, 0.f) > MD_TEXT_W)
+            for (char *e = strchr(line, ' '); e; e = strchr(e + 1, ' '))
+            {
+                *e = 0;
+                const bool fits = md_text_w(MF_HELP, line, 0.f) <= MD_TEXT_W;
+                *e = ' ';
+                if (fits || !end)
+                    end = e;
+                if (!fits)
+                    break;
+            }
+        if (end)
+            *end = 0;
+        if (cv && n < MD_HELP_N)
+            md_stext(cv, x, y + MD_HELP_LH * (float)n, md_fit(MF_HELP, line, MD_TEXT_W, fit, sizeof(fit)),
+                     {164, 174, 190}, 0.f, MF_HELP);
+        line = end ? end + 1 : nullptr;
+    }
+    return n;
+}
+static void md_render(uint16_t *cv, const md_view &v)
+{
+    g_md_cw = MD_W, g_md_ch = MD_H;
+    memset(cv, 0, (size_t)MD_W * MD_H * 8u);
+    const md_rgb CYAN = {74, 218, 245}, VAL = {232, 236, 242}, MUTED = {164, 174, 190}, DIM = {104, 114, 130};
+    const md_rgb LINE = {140, 156, 180};
+    int count = 0;
+    const md_item *const items = md_page_items(v.page, &count);
+    const float cx = 0.5f * (MD_X0 + MD_X1), cy = 0.5f * MD_H, hw = 0.5f * (MD_X1 - MD_X0), hh = 0.5f * md_card_h(count);
+    const float L = MD_X0 + MD_PAD, R = MD_X1 - MD_PAD, y0 = cy - hh;
+
+    /* the stats card's glass: shadow, body, border */
+    md_capsule(cv, cx, cy, hw, hh, 16.f, {0, 0, 0}, 0.34f, 3.5f, 0.f, 0.f, 0.f);
+    md_capsule(cv, cx, cy, hw, hh, 16.f, {14, 18, 26}, 0.f, 0.f, 0.80f, 0.f, 0.f);
+    md_capsule(cv, cx, cy, hw, hh, 16.f, {96, 112, 136}, 0.f, 0.f, 0.f, 0.45f, 0.85f);
+
+    /* header: the page, real -> shown fps */
+    const float px = md_stext(cv, L, y0 + 10.f, "FLORIDAPERF", CYAN) + 12.f;
+    md_stext(cv, px, y0 + 10.f,
+             v.page == 4   ? "UPSCALING"
+             : v.page == 2 ? "PATCHES"
+             : v.page == 1 ? "TUNING"
+                           : "MENU",
+             VAL);
+    char fps[40];
+    if (v.real_fps < 0)
+        snprintf(fps, sizeof(fps), "-- FPS");
+    else if (v.gen_fps > 0)
+        snprintf(fps, sizeof(fps), "%d→%d FPS", v.real_fps, v.real_fps + v.gen_fps);
+    else
+        snprintf(fps, sizeof(fps), "%d FPS", v.real_fps);
+    md_stext(cv, R - md_text_w(MF_STAT, fps, 0.f), y0 + 10.f, fps, MUTED);
+    md_hline(cv, y0 + 43.f, 0.8f, L, R, LINE, 0.28f);
+
+    /* rows: label left, value right */
+    for (int i = 0; i < count; i++)
+    {
+        const md_item &it = items[i];
+        const bool sel = i == v.sel;
+        const float rc = y0 + MD_HEAD_H + MD_ROW_H * ((float)i + 0.5f), ty = rc - 17.f;
+        if (sel)
+        {
+            md_capsule(cv, cx, rc, hw - 8.f, 0.5f * MD_ROW_H - 2.f, 8.f, MD_WHITE, 0.f, 0.f, 0.10f, 0.f, 0.f);
+            md_capsule(cv, MD_X0 + 12.f, rc, 2.f, 13.f, 2.f, CYAN, 0.f, 0.f, 1.f, 0.f, 0.f);
+        }
+        int vi = v.vals[i];
+        const bool shown_only = it.nvals && vi == it.nvals && vi < MD_MAX_VALS && it.vals[vi] && it.vals[vi][0];
+        if (vi < 0 || (vi >= it.nvals && !shown_only))
+            vi = 0;
+        const char *const val = !it.nvals ? "→" : it.vals[vi] ? it.vals[vi] : "";
+        const bool on = it.nvals && !shown_only && strcmp(val, "OFF") != 0;
+        const float vx = R - md_text_w(MF_PILL, val, 0.f);
+        char caps[128], fit[128];
+        md_stext(cv, L, ty, md_fit(MF_PILL, md_caps(it.label, caps, sizeof(caps)), vx - 20.f - L, fit, sizeof(fit)),
+                 it.greyed ? DIM : sel ? VAL : MUTED, 0.f, MF_PILL);
+        md_stext(cv, vx, ty, val, it.greyed ? DIM : on ? CYAN : sel ? VAL : MUTED, 0.f, MF_PILL);
+    }
+
+    const float hy = y0 + MD_HEAD_H + MD_ROW_H * (float)count + 10.f;
+    md_hline(cv, hy, 0.8f, L, R, LINE, 0.28f);
+    if (v.sel >= 0 && v.sel < count && items[v.sel].help)
+        md_help(cv, L, hy + 10.f, items[v.sel].help);
 }
 static void md_render_banner(uint16_t *cv, const char *note1, const char *note2)
 {

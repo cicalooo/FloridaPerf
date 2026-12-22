@@ -4,12 +4,13 @@
  * GPL-3.0); written for this project.
  *
  * Each cycle, with the game closed:
- *   1. the crash fallback: if the last session loaded frame generation but ended before it ran properly (the marker
- *      GUARD is still there), this launch is left alone - the game starts without it - and the next one tries again;
+ *   1. the crash fallback: if the last session began to load frame generation but ended before it ran properly (the
+ *      marker GUARD is still there), this launch is left alone - the game starts without it - and the next one tries
+ *      again;
  *   2. otherwise it writes AUTOARM_FLAG and sends the embedded payload to the local ELF loader (127.0.0.1:9021). The
  *      payload sees the flag and waits for the launch with no time limit (m2inj), hooks it, and loads the module once
  *      the game is in the world;
- *   3. while the game runs: when the payload reports the module loaded, GUARD is created; when the module's run log
+ *   3. while the game runs (guard.inc): when the payload begins to load the module, GUARD is created; when the module's run log
  *      (/data/ps5-framegen-logs/ps5-lsfg-run.txt, rewritten by both the 120 and the 30 -> 60 module) shows HEALTHY_GEN generated
  *      frames, GUARD is removed again;
  *   4. when the game closes, the next cycle starts.
@@ -36,17 +37,17 @@
 #include <ps5/kernel.h>
 #include <ps5/klog.h>
 
-#include "../m2r/gta_titles.h"
+#include "../m2r/find_game.h"
 
-#define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
 #define LOG_PATH "/data/ps5-framegen-logs/ps5-fg-auto.txt"
 #define AUTO_LOCK "/data/ps5-fg-auto.pid"
 #define AUTOARM_FLAG "/data/ps5-fg-autoarm"   /* read and removed by the payload (ps5fg.c) */
 #define LOADER_LOG "/data/ps5-framegen-logs/ps5-fg-loader.txt"  /* the payload's report */
 #define LOADER_PREV "/data/ps5-framegen-logs/ps5-fg-loader-prev.txt" /* the last session's report, kept when the launcher arms again */
 #define RUN_LOG "/data/ps5-framegen-logs/ps5-lsfg-run.txt"      /* the module's counters: "flips=N gen=N ..." on the first line */
-#define GUARD "/data/ps5-fg-guard"            /* frame generation loaded, not yet seen running properly */
+#define GUARD "/data/ps5-fg-guard"            /* frame generation loading or loaded, not yet seen running properly */
 #define AUTO_STOP "/data/ps5-fg-auto-stop"     /* a newer launcher asks this one to exit */
+#define GENS0 "/data/ps5-fg-gens0"            /* the menu: no generated frames */
 #define ARMED_LOCK "/data/ps5-fg-armed.pid"   /* the payload that waits for the launch (ps5fg.c) */
 #define NOAUTO "/data/ps5-fg-noauto"         /* the menu's Auto-launch OFF: launches run without frame generation */
 #define HEALTHY_GEN 300                       /* generated frames that count as "running properly" (5-10 s) */
@@ -58,15 +59,6 @@
 __asm__(".section .rodata\n.balign 16\n.global g_payload\ng_payload:\n.incbin \"" PAYLOAD_ELF "\"\n"
         ".global g_payload_end\ng_payload_end:\n.previous\n");
 extern const unsigned char g_payload[], g_payload_end[];
-
-typedef struct {
-    uint32_t app_id;
-    uint64_t unknown1;
-    uint32_t app_type;
-    char title_id[10];
-    char unknown2[0x3c];
-} app_info_t;
-int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
 
 /* on-screen notification (ps5-payload-sdk samples/hello_world, as native/m2r/fwprobe.c) */
 typedef struct notify_request {
@@ -102,68 +94,10 @@ static void logf_(const char *fmt, ...) {
     }
 }
 
-static void raise_rights(void) {
-    static const uint8_t caps[16] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-                                     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
-    const pid_t self = getpid();
-    if (kernel_get_ucred_authid(self) != AUTHID_DEBUGGER) {
-        (void)kernel_set_ucred_authid(self, AUTHID_DEBUGGER);
-        (void)kernel_set_ucred_caps(self, caps);
-    }
-}
 
-/* the game's eboot process (any GTA VI title ID, ../m2r/gta_titles.h), or 0 */
-static pid_t find_game(void) {
-    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
-    size_t len = 0;
-    if (sysctl(mib, 4, NULL, &len, NULL, 0) != 0 || len == 0)
-        return 0;
-    len += len / 4;
-    uint8_t *buf = malloc(len);
-    if (!buf || sysctl(mib, 4, buf, &len, NULL, 0) != 0) {
-        free(buf);
-        return 0;
-    }
-    pid_t found = 0;
-    for (uint8_t *p = buf; p + sizeof(int) <= buf + len;) {
-        const struct kinfo_proc *ki = (const struct kinfo_proc *)p;
-        if (ki->ki_structsize <= 0)
-            break;
-        app_info_t ai;
-        memset(&ai, 0, sizeof(ai));
-        /* as native/one/ps5fg.c: the title ID's offset in the app-info record is not fixed, so search all of it */
-        if (sceKernelGetAppInfo(ki->ki_pid, &ai) == 0 && strstr(ki->ki_comm, "eboot") != NULL &&
-            gta_title_in(&ai, sizeof(ai)))
-            found = ki->ki_pid;
-        p += ki->ki_structsize;
-    }
-    free(buf);
-    return found;
-}
 
-static int exists(const char *path) {
-    struct stat st;
-    return stat(path, &st) == 0;
-}
-static void touch(const char *path) {
-    const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
-    if (fd >= 0)
-        close(fd);
-}
-/* the first `cap` bytes of a small text file, NUL-terminated; 0 = not readable */
-static int read_text(const char *path, char *buf, size_t cap) {
-    const int fd = open(path, O_RDONLY);
-    if (fd < 0)
-        return 0;
-    const ssize_t n = read(fd, buf, cap - 1);
-    close(fd);
-    buf[n > 0 ? n : 0] = 0;
-    return n > 0;
-}
-static int file_has(const char *path, const char *needle) {
-    static char buf[65536];
-    return read_text(path, buf, sizeof(buf)) && strstr(buf, needle) != NULL;
-}
+#include "guard.inc"
+
 /* why the payload stopped before the launch, for the notification: its last "why: " line, else the line right before
  * "ps5-fg: done". Empty when neither is present. */
 static void loader_reason(char *res, size_t cap) {
@@ -191,22 +125,6 @@ static void loader_reason(char *res, size_t cap) {
     memcpy(res, w, n);
     res[n] = 0;
 }
-/* real frames the module handled so far ("flips=N" starts the run log's first line); -1 = not there yet */
-static long run_flips(void) {
-    char buf[1024];
-    if (!read_text(RUN_LOG, buf, sizeof(buf)) || strncmp(buf, "flips=", 6) != 0)
-        return -1;
-    return strtol(buf + 6, NULL, 10);
-}
-/* generated frames so far, from the module's run log ("... gen=N ..." on its first line); -1 = not there yet */
-static long run_generated(void) {
-    char buf[1024];
-    if (!read_text(RUN_LOG, buf, sizeof(buf)))
-        return -1;
-    const char *g = strstr(buf, " gen=");
-    return g ? strtol(g + 5, NULL, 10) : -1;
-}
-
 /* send the embedded payload to the local ELF loader */
 static int send_payload(void) {
     const int s = socket(AF_INET, SOCK_STREAM, 0);
@@ -334,6 +252,9 @@ static void *sensors_thread(void *arg) {
     return NULL;
 }
 
+static pid_t g_session_pid;
+static int session_alive(void) { return find_game() == g_session_pid; }
+
 int main(void) {
     (void)mkdir("/data/ps5-framegen-logs", 0777); /* every log goes here */
     proc_set_name(AUTO_PROC_NAME); /* listed (and endable) in a payload manager; how a newer launcher finds this one */
@@ -378,7 +299,7 @@ int main(void) {
         }
         if (exists(GUARD)) {
             (void)unlink(GUARD);
-            logf_("cycle %u: the last session loaded frame generation but ended before it ran properly - this launch "
+            logf_("cycle %u: the last session ended before frame generation ran properly - this launch "
                   "runs without it, the next one tries again\n", cycle);
             notify("FloridaPerf did not start properly last time.\nThis launch runs without it; the next one tries "
                    "again.");
@@ -434,32 +355,17 @@ int main(void) {
             nap(1);
         }
         logf_("cycle %u: the game started (pid %d)\n", cycle, (int)pid);
-        int loaded = 0, healthy = 0, off = 0;
+        struct fg_session se = {0};
+        g_session_pid = pid;
         while (find_game() == pid) {
-            if (!loaded && file_has(LOADER_LOG, "module loader returned 0")) {
-                loaded = 1;
-                touch(GUARD);
-                logf_("cycle %u: frame generation loaded\n", cycle);
-            }
-            if (loaded && !healthy) {
-                /* generation switched off in the menu (gens0): no generated frames is expected, so judge the session
-                 * by real frames - the module still counts them, and a bring-up crash still leaves the guard */
-                const int gen_off = exists("/data/ps5-fg-gens0");
-                const long n = gen_off ? run_flips() : run_generated();
-                if (n >= HEALTHY_GEN) {
-                    healthy = 1;
-                    off = gen_off;
-                    (void)unlink(GUARD);
-                    logf_("cycle %u: frame generation running (%ld %s)\n", cycle, n,
-                          gen_off ? "real frames, generation switched off" : "generated frames");
-                }
-            }
+            session_step(&se, cycle, session_alive);
             nap(2);
         }
         logf_("cycle %u: the game closed (frame generation %s)\n", cycle,
-              healthy ? (off ? "ran, generation switched off" : "ran")
-              : loaded ? "loaded but never ran properly - the next launch runs without it"
-                       : "not loaded - its loader report stays as " LOADER_PREV " after the next arming");
+              se.healthy   ? (se.off ? "ran, generation switched off" : "ran")
+              : se.failed  ? "did not start - the next launch tries again"
+              : se.loading ? "loaded or was loading but never ran properly - the next launch runs without it"
+                           : "not loaded - its loader report stays as " LOADER_PREV " after the next arming");
         nap(2);
     }
     return 0;

@@ -180,7 +180,7 @@ antilag                        ## Anti-Lag: the pre-input pacer (live)
 - It never touches anything that is not a switch: the logs, `/data/ps5-fg-patches`, `/data/ps5-fg-presets`, lock
   files. A name it does not accept (anything but `a-z`, `0-9`, `.`, `-`, up to 48 characters) is ignored and said in
   the loader log. A switch that is a file with content, or a folder with files in it, is left alone and stays on.
-- The loose `/data/ps5-fg-<name>` folders still work exactly as before (the menu, `setup_console.py --flags`); the file
+- The loose `/data/ps5-fg-<name>` folders still work exactly as before (the menu, FTP); the file
   is only another way to see and set them. `settings.applied` next to it is the payload's own copy: leave it there.
 
 **One file to send with a problem: `/data/ps5-fg/report.zip`.** Written at every start of the payload (the one before
@@ -289,7 +289,7 @@ To add a row for a firmware:
 
 1. Build the read-only probe (needs only the public ps5-payload-sdk): `bash native/m2r/build-fwprobe.sh`.
 2. On the console, no PC needed: close the game, run `fwprobe.elf` from your payload manager (or
-   `python tester-package/tools/send_payload.py <ip> fwprobe.elf`), launch the game when the notification says so,
+   `python -I native/tools/send_elf.py native/m2r/fwprobe.elf --host <ip>`), launch the game when the notification says so,
    and wait for the `fwprobe: done` notification (~2 min). It writes nothing into the game. It reports the firmware,
    the game check, the allocator slot at the hook's arm moment, and where the memory functions are, in
    `/data/ps5-framegen-logs/ps5-fwprobe-<date>-<time>.txt` (one per run; `/data/ps5-framegen-logs/ps5-fwprobe.txt` = the latest).

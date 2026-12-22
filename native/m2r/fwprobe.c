@@ -1,7 +1,7 @@
 /* fwprobe.c - READ-ONLY firmware probe: what a new row in fw_profiles.h needs to know, measured on the console.
  *
  * It never writes into the game, never stops it and installs nothing: every access to the game is an mdbg read.
- * The only files it writes are its own, in /data: the logs above (collect_logs.py picks them up) and
+ * The only files it writes are its own, in /data: the logs above (report.zip holds them) and
  * ps5-fwprobe-history.txt (the allocator address per run, so a second run can tell whether it is stable), and,
  * when the game check fails, ps5-fwprobe-regions.txt (the checked code bytes, for native/tools/fp_solve.c).
  * It works on any firmware - also one fw_profiles.h has no row for - and ends with a row to paste there.
@@ -11,7 +11,7 @@
  * (about 4 minutes after the launch: load your save into the world meanwhile). The game runs normally; nothing is added to it. Results stay on the console:
  *   /data/ps5-fwprobe-<date>-<time>.txt  this run (one file per run, kept)
  *   /data/ps5-framegen-logs/ps5-fwprobe.txt                a copy of the latest run
- * (stdout too, for send_payload.py / a loader that shows output).
+ * (stdout too, for send_elf.py / a loader that shows output).
  *
  * What it answers:
  *   1. the firmware as the payloads see it (kernel_get_fw_version) and the fw_profiles.h row it selects;
@@ -40,12 +40,12 @@
 #include <ps5/klog.h>
 #include <ps5/mdbg.h>
 
+#include "find_game.h"
+
 #include "reg_shared.h"
 #include "fw_profiles.h"
 #include "../one/fingerprint.h"
 
-#define TITLE_ID "PPSA38500"
-#define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
 #define VA_REG_STUB 0x8f678e0u /* m2inj.c */
 #define VA_REG_GOT 0xa3eaa28u
 #define VA_SF_STUB 0x8f69210u  /* m3b3c.c */
@@ -63,14 +63,6 @@
 #define WAIT_LAUNCH_S 300 /* from the payload menu to the game by hand */
 #define WATCH_S 240 /* long enough to load a save into the world: the upscaler is chosen for world rendering */
 
-typedef struct app_info {
-    uint32_t app_id;
-    uint64_t unknown1;
-    uint32_t app_type;
-    char title_id[10];
-    char unknown2[0x3c];
-} app_info_t;
-int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
 
 /* on-screen notification (ps5-payload-sdk samples/hello_world) */
 typedef struct notify_request {
@@ -119,43 +111,6 @@ static long now_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-/* our own credentials only (mdbg reads need the debugger authid); the game's are not touched */
-static void raise_rights(void) {
-    static const uint8_t caps[16] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-                                     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
-    const pid_t self = getpid();
-    if (kernel_get_ucred_authid(self) != AUTHID_DEBUGGER) {
-        (void)kernel_set_ucred_authid(self, AUTHID_DEBUGGER);
-        (void)kernel_set_ucred_caps(self, caps);
-    }
-}
-static pid_t find_game(void) {
-    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
-    size_t len = 0;
-    if (sysctl(mib, 4, NULL, &len, NULL, 0) != 0 || len == 0)
-        return -1;
-    len += len / 4;
-    uint8_t *buf = malloc(len);
-    if (!buf || sysctl(mib, 4, buf, &len, NULL, 0) != 0) {
-        free(buf);
-        return -1;
-    }
-    pid_t found = 0;
-    for (uint8_t *p = buf; p + sizeof(int) <= buf + len;) {
-        const struct kinfo_proc *ki = (const struct kinfo_proc *)p;
-        if (ki->ki_structsize <= 0)
-            break;
-        app_info_t ai;
-        memset(&ai, 0, sizeof(ai));
-        if (sceKernelGetAppInfo(ki->ki_pid, &ai) == 0 && strstr(ki->ki_comm, "eboot") != NULL)
-            for (size_t o = 0; o + 9 <= sizeof(ai); o++)
-                if (memcmp((const char *)&ai + o, TITLE_ID, 9) == 0)
-                    found = ki->ki_pid;
-        p += ki->ki_structsize;
-    }
-    free(buf);
-    return found;
 }
 static int proc_alive(pid_t pid) {
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid};

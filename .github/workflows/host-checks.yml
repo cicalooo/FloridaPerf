@@ -32,6 +32,9 @@ jobs:
       - name: Code area layout host test
         run: bash native/one/tests/run_cave_layout_test.sh
 
+      - name: Launcher crash guard host test
+        run: bash native/auto/tests/run_guard_test.sh
+
       - name: FloridaPerf profiles, settings and report host tests
         run: |
           bash native/one/tests/run_profiles_test.sh
@@ -70,6 +73,7 @@ jobs:
       - name: FSR4 F5 tier, GPU rstat, PM4 walker and hitch report host tests
         run: |
           bash native/m3b3/fsr4/tests/run_f5_test.sh
+          bash native/m3b3/fsr4/tests/run_f4v_test.sh
           bash native/m3b3/fsr4/tests/run_rstat_test.sh
           bash native/m3b3/fsr4/tests/run_pm4_walk_test.sh
           python3 native/tools/tests/hitch_report_selftest.py

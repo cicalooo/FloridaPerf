@@ -5,7 +5,7 @@ numpy):
         [the output the game runs at: 0 1440p, 1 4K]
         [the render the game launched with: 0 1440p, 1 1080p, -1 no Render resolution row]
 Writes <out-prefix>-sdr.png, -hdr.png (1920 x 1080) and -sdr-crop.png, -hdr-crop.png (the menu at full size).
-MD_DEFS (environment) adds compiler definitions, e.g. MD_DEFS='-DMD_VERSION="V0.9"' for pictures without the TEST label;
+MD_DEFS (environment) adds compiler definitions, e.g. MD_DEFS=-DG6_FSR4_F4=1 for the FSR4 build's rows;
 MD_PRO=1 / MD_PRO_TAA=1 draw a PS5 Pro's Upscaling page (menu_preview.cpp). MD_BAR=1 / 2 (F4z): the OnionHEN-look stats
 bar at the top / bottom centre, also cropped to -sdr-bar.png / -hdr-bar.png; MD_BAR_WORST=1 its widest values."""
 import os
@@ -18,7 +18,7 @@ from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = '/tmp/menu_preview'
 FW, FH = 3840, 2176
-RX, RY, RW, RH = 2560, 512, 1024, 1152
+RX, RY, RW, RH = 3072, 640, 768, 896  # MD_TX0, MD_TY0, MD_W, MD_H
 
 src, prefix = sys.argv[1], sys.argv[2]
 sel = sys.argv[3] if len(sys.argv) > 3 else '1'

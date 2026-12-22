@@ -105,9 +105,6 @@ patch-120hz                    ## 120 Hz output (the menu's Mode)
 #patch-closefix-off            ## leaves out "Close game fix" (on by default)
 #patch-noblur-off              ## Game patches > Motion blur: ON - the game's motion blur back (off by default)
 #patch-novignette-off          ## leaves out "No vignette" (on by default): dark corners at speed and when aiming
-#patch-nodarkedges-off         ## leaves out "No dark edges" (on by default): the darkening at the screen's edges
-#patch-nodof-off               ## leaves out "No depth of field" (on by default)
-#patch-nolensflare-off         ## leaves out "No lens flare" (on by default)
 #patch-lightgfx-off            ## leaves out "Lighter shadows" (on by default on Base PS5; next launch)
 patch-seriess                  ## the game's own Xbox Series S settings values wherever this console's are higher (next launch)
 #patch-seriess-low             ## Series S settings one step lower: shorter draw distance, simpler shadows / effects (next launch)
@@ -138,7 +135,6 @@ fan-70                         ## F5f: Fan 70 C - the fan spins up from 70 C (he
 #hidegens                      ## only the real frames are shown, the generation keeps running (A/B)
 #onecmd                        ## back to one command buffer in place of the ring (A/B)
 #nobarrier                     ## driver: no barrier after each compute dispatch
-#gate                          ## the chain gate (off by default: with the GPU saturated it never opened in time)
 #capture                       ## frame capture: the next frames shown go to /data/ps5-cap-*.raw (once per appearance)
 #replay                        ## the replay capture (native/tools/replay)
 #dcbdump                       ## one dump of what the game submits to the GPU for a frame (the module removes it)

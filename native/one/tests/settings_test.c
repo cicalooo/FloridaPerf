@@ -29,11 +29,6 @@ static void out(const char *fmt, ...) {
 }
 /* what profiles.inc gives settings.inc */
 static int fg_edit_applied = 0;
-static int g_auto_dropped = 0;
-static void fg_auto_request_drop(const char *why) {
-    (void)why;
-    g_auto_dropped++;
-}
 static char g_top[64], g_root[80], g_dir[96];
 #define ST_ROOT g_root
 #define ST_DIR g_dir
@@ -181,10 +176,9 @@ static void test_first_run(void) {
 static void test_edit(void) {
     edit("#fsr3", "fsr3");
     edit("mvfg", "#mvfg");
-    fg_edit_applied = 0, g_auto_dropped = 0;
+    fg_edit_applied = 0;
     launch();
-    CHECK(fg_edit_applied == 1 && g_auto_dropped == 1, "edit: a pending AUTO request is dropped (%d / %d)",
-          fg_edit_applied, g_auto_dropped);
+    CHECK(fg_edit_applied == 1, "edit: counts as the player's own choice");
     CHECK(is_dir(sw("fsr3")), "edit: fsr3 turned on, as a folder (what the menu and the PC tools make)");
     CHECK(!there(sw("mvfg")), "edit: mvfg turned off");
     CHECK(there(sw("patch-noblur")), "edit: a switch not edited stays");
@@ -327,15 +321,15 @@ static void test_game_launch(void) {
     /* the payload was started (by the launcher, when the last game closed) and waits; the person edits the file and
      * then launches the game: the edit is applied at the launch, not one launch late */
     launch();
-    edit("#gate", "gate");
+    edit("#onecmd", "onecmd");
     g_out[0] = 0;
     st_at_game_launch();
-    CHECK(there(sw("gate")) && listed("gate"), "game launch: an edit made while the payload waited is applied");
+    CHECK(there(sw("onecmd")) && listed("onecmd"), "game launch: an edit made while the payload waited is applied");
     CHECK(strstr(g_out, "at the game launch") != NULL, "game launch: said in the log: %s", g_out);
     g_out[0] = 0;
     st_at_game_launch();
     CHECK(g_out[0] == 0, "game launch: nothing edited, nothing said: %s", g_out);
-    rmdir(sw("gate"));
+    rmdir(sw("onecmd"));
 }
 static void test_round_trip(void) {
     launch();

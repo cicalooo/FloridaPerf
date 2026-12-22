@@ -1,7 +1,9 @@
 /* Host test of the FloridaPerf in-game menu (native/m3b3/menu_draw.h): page structure, 2-mode Graphics row,
- * help widths, labels, pill glyphs, md_render of every page in HDR, and the Fan row, under ASan + UBSan.
+ * help lines, row widths and glyphs, md_render of every page (the card: centred, inside its region), and the Fan row,
+ * under ASan + UBSan.
  * Built twice: default build and FSR4 build (-DG6_FSR4_F4=1).
  *   bash native/m3b3/tests/run_menu_test.sh */
+#include <initializer_list>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -25,31 +27,34 @@ static long g_checks = 0;
         }                                                                                                              \
     } while (0)
 
-static const float HELP_W = (float)(MD_W - 2 * MD_L); /* 848 */
-static float g_help_max = 0.f;
+static int g_help_max = 0;
 static char g_help_max_s[248] = "";
 
-/* a help: exactly two lines, each within 848 px */
+/* a help: there, and within the lines the card has room for */
 static void check_help(const char *h, const char *where)
 {
     CHECK(h && *h, "%s: no help", where);
     if (!h)
         return;
-    int nl = 0;
-    for (const char *p = h; *p; p++)
-        nl += *p == '\n';
-    CHECK(nl == 1, "%s: %d line breaks in \"%s\"", where, nl, h);
-    char line[240];
-    for (const char *p = h; *p;)
+    const int n = md_help(nullptr, 0.f, 0.f, h);
+    CHECK(n <= MD_HELP_N, "%s: %d lines: \"%s\"", where, n, h);
+    if (n > g_help_max)
+        g_help_max = n, snprintf(g_help_max_s, sizeof(g_help_max_s), "%s", h);
+}
+/* a row: its label and every value fit side by side, in letters the font has */
+static void check_row(const md_item &it, const char *where)
+{
+    char caps[128];
+    const char *const l = md_caps(it.label, caps, sizeof(caps));
+    for (const char *p = l; *p;)
+        CHECK(md_glyph(MF_PILL, md_utf8(p)) != nullptr, "%s: label \"%s\" misses a glyph", where, l);
+    for (int i = 0; i < it.nvals; i++)
     {
-        const char *e = strchr(p, '\n');
-        const size_t n = e ? (size_t)(e - p) : strlen(p);
-        snprintf(line, sizeof(line), "%.*s", (int)n, p);
-        const float w = md_text_w(MF_HELP, line, 0.f);
-        CHECK(w <= HELP_W, "%s: %.1f px > 848: \"%s\"", where, w, line);
-        if (w > g_help_max)
-            g_help_max = w, snprintf(g_help_max_s, sizeof(g_help_max_s), "%s", line);
-        p += n + (e ? 1 : 0);
+        CHECK(it.vals[i] != nullptr, "%s: value %d is null", where, i);
+        for (const char *p = it.vals[i]; p && *p;)
+            CHECK(md_glyph(MF_PILL, md_utf8(p)) != nullptr, "%s: \"%s\" misses a glyph", where, it.vals[i]);
+        CHECK(!it.vals[i] || md_text_w(MF_PILL, l, 0.f) + 20.f + md_text_w(MF_PILL, it.vals[i], 0.f) <= MD_TEXT_W,
+              "%s: \"%s\" + \"%s\" too wide", where, l, it.vals[i] ? it.vals[i] : "");
     }
 }
 
@@ -104,16 +109,30 @@ static void test_structure(void)
     }
     for (int id = 0; id < IT_COUNT; id++)
     {
-        char caps[128];
-        const char *l = md_caps(MD_IT[id].label, caps, sizeof(caps));
-        CHECK(md_text_w(MF_ROW, l, 0.f) <= 520.f, "item %d label \"%s\" over 520 px", id, l);
-        for (int vi = 0; vi < MD_IT[id].nvals; vi++)
-        {
-            const char *p = (id == IT_UPSCALER) ? MD_UPS_NAMES[vi] : MD_IT[id].vals[vi];
-            CHECK(p != nullptr, "MD_IT[%d].vals[%d] non-null", id, vi);
-            while (p && *p)
-                CHECK(md_glyph(MF_PILL, md_utf8(p)) != nullptr, "MD_IT[%d].vals[%d] missing MF_PILL glyph", id, vi);
-        }
+        md_item it = MD_IT[id];
+        for (int vi = 0; id == IT_UPSCALER && vi < it.nvals; vi++)
+            it.vals[vi] = MD_UPS_NAMES[vi];
+        check_row(it, MD_IT[id].label);
+        if (MD_IT[id].help[0])
+            check_help(MD_IT[id].help, MD_IT[id].label);
+    }
+    for (int i = 0; i < UPS_COUNT; i++)
+        check_help(MD_UPS_HELP[i], "Upscaler help");
+    check_help(MD_UPS_STUCK_HELP, "Upscaler stuck");
+    check_help(MD_RENDER_OFF_HELP, "Render off");
+#if G6_FSR4_F4
+    for (const char *h : {MD_RCAS_F4_HELP, MD_RCAS_F4_OFF_HELP, MD_COLOR_F4_HELP, MD_COLOR_F4_OFF_HELP,
+                          MD_GEN_F4_MOTION_HELP, MD_GEN_F4_OFF_HELP})
+        check_help(h, "FSR4 build");
+    for (int i = 0; i < F4S_MS_COUNT; i++)
+        check_help(MD_GEN_F4_FSR3_HELP[i], "Generator FSR3");
+#endif
+    CHECK(md_glyph(MF_PILL, 0x2192) != nullptr, "the page rows' arrow");
+    CHECK(md_help(nullptr, 0.f, 0.f, "") == 0 && md_help(nullptr, 0.f, 0.f, "ONE\nLINE") == 1, "help: 0 and 1 line");
+    {
+        char longw[120];
+        memset(longw, 'W', sizeof(longw) - 1), longw[sizeof(longw) - 1] = 0;
+        CHECK(md_help(nullptr, 0.f, 0.f, longw) == 1, "help: a word wider than the card is one (cut) line");
     }
     CHECK(MD_IT[IT_MODE].nvals == 3 && strcmp(MD_IT[IT_MODE].vals[0], "60FPS+") == 0 &&
               strcmp(MD_IT[IT_MODE].vals[1], "60FPS") == 0 &&
@@ -126,6 +145,24 @@ static void test_structure(void)
 
 static uint16_t g_cv[(size_t)MD_W * MD_H * 4u];
 
+/* what is drawn: a card centred in its region, nothing outside it but its shadow */
+static void check_card(int rows)
+{
+    const float y0 = 0.5f * (MD_H - md_card_h(rows)), y1 = MD_H - y0;
+    CHECK(y0 >= 12.f, "%d rows: the card and its shadow fit the region (top %.1f)", rows, y0);
+    long out = 0, thin = 0;
+    for (int y = 0; y < MD_H; y++)
+        for (int x = 0; x < MD_W; x++)
+        {
+            const float px = (float)x + 0.5f, py = (float)y + 0.5f;
+            const uint16_t a = g_cv[((size_t)y * MD_W + (size_t)x) * 4u + 3u];
+            if (px < MD_X0 - 12.f || px > MD_X1 + 12.f || py < y0 - 12.f || py > y1 + 12.f)
+                out += a > 65535 / 50;
+            else if (px > MD_X0 + 6.f && px < MD_X1 - 6.f && py > y0 + 6.f && py < y1 - 6.f)
+                thin += a < 65535 * 79 / 100;
+        }
+    CHECK(out == 0 && thin == 0, "%d rows: %ld texels drawn outside the card, %ld holes in it", rows, out, thin);
+}
 static const md_item *row_item(int id)
 {
     for (int p = 0; p < MD_PAGES; p++)
@@ -178,13 +215,12 @@ static void test_floridaperf_modes(void)
             if (p == 3)
                 continue;
             md_view v = {};
-            v.page = p, v.sel = sel, v.real_fps = 40, v.gen_fps = 40, v.hdr = true;
-            v.ups = UPS_FSR4, v.ups_live = true;
+            v.page = p, v.sel = sel, v.real_fps = 40, v.gen_fps = 40;
             for (int i = 0; i < g_md_rcount[p]; i++)
                 v.vals[i] = s.v[g_md_rowid[p][i]];
             md_render(g_cv, v);
+            check_card(g_md_rcount[p]);
         }
-    CHECK(true, "rendered FloridaPerf HDR pages");
     build_main();
 }
 
@@ -233,10 +269,6 @@ static void test_fan(void)
     CHECK(MD_IT[IT_FAN].nvals == FAN_NVALS, "Fan: %d values", MD_IT[IT_FAN].nvals);
     for (int i = 0; i < FAN_NVALS; i++)
         CHECK(MD_IT[IT_FAN].vals[i] && strcmp(MD_IT[IT_FAN].vals[i], k_fan_names[i]) == 0, "Fan value %d", i);
-    {
-        char caps[64];
-        CHECK(md_text_w(MF_ROW, md_caps(MD_IT[IT_FAN].label, caps, sizeof(caps)), 0.f) <= 520.f, "Fan label width");
-    }
     /* values <-> thresholds and switches */
     CHECK(fan_celsius(0) == -1 && fan_celsius(-1) == -1 && fan_celsius(FAN_NVALS) == -1, "AUTO / out of range: none");
     static const int WANT_C[FAN_NVALS] = {-1, 70, 65, 60, 55, 50};
@@ -302,7 +334,7 @@ int main(void)
     test_floridaperf_modes();
     test_fan();
     test_structure();
-    printf("widest help line: %.1f px of 848 (\"%s\")\n", g_help_max, g_help_max_s);
+    printf("longest help: %d lines of %d (\"%s\")\n", g_help_max, MD_HELP_N, g_help_max_s);
     printf("menu_test: %s (%ld checks, %d failed)\n", g_fail ? "FAIL" : "PASS", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

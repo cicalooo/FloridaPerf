@@ -7,8 +7,8 @@
  *   /data/ps5-fg-patch-closefix-off (v0.7: no menu row); lightgfx is on by itself on a base PS5 unless
  *   /data/ps5-fg-patch-lightgfx-off, on a Pro (or a console not known) only with /data/ps5-fg-patch-lightgfx (F4z:
  *   ported from Swordpdf/ps5-mvfg 17acf86 - no menu row in the FSR4 fork, its Game patches page has no room);
- *   noblur, novignette, nodarkedges, nodof, nolensflare are on unless /data/ps5-fg-patch-<id>-off (upstream's TEST 5X,
- *   4b66bf7 / 50e9470, ported in F4z; the menu's Motion blur ON writes patch-noblur-off).
+ *   noblur and novignette are on unless /data/ps5-fg-patch-<id>-off (the menu's Motion blur ON writes
+ *   patch-noblur-off); nodarkedges, nodof and nolensflare only with /data/ps5-fg-patch-<id>.
  * m2inj calls one_patch_game (M2INJ_PATCH) once for a new game process, before anything else - before the game check,
  * which then sees "PSSR off" as the 13.00 backport has it (as native/patch/pssroff.elf does).
  * Safety: a patch is written only when every one of its sites holds the original bytes (game_patches.h, checked against
@@ -166,10 +166,8 @@ static int gp_is_fps(const char *id) {
 }
 /* the Field of view presets: the same code and hooks, each with its own value word - one at a time */
 static int gp_is_fov(const char *id) { return strncmp(id, "fov-", 4) == 0; }
-/* built in since upstream's TEST 5X (Swordpdf/ps5-mvfg 4b66bf7 / 50e9470, ported in F4z): on unless
- * /data/ps5-fg-patch-<id>-off. The blur smears what frame generation interpolates; the vignette and the dark edges
- * darken the screen's corners and edges, which frame generation warps with the world; depth of field and lens flares
- * cost GPU time on a base PS5 (a tester 12-09: Sword's build held 30 -> 60 there, F4x without these did not) */
+/* on unless /data/ps5-fg-patch-<id>-off: the blur smears what frame generation interpolates, and the vignette darkens
+ * the screen's corners, which frame generation warps with the world */
 static int gp_is_builtin(const char *id) {
     return strcmp(id, "noblur") == 0 || strcmp(id, "novignette") == 0;
 }
@@ -583,7 +581,7 @@ int one_patch_game(int pid) {
     }
     /* 120 Hz output with no frame-rate patch: keep 30 fps if /data/ps5-fg-fps30 is set (60FPS or OFF);
      * otherwise switch 60 FPS unlock on so 60FPS+ scales cleanly in 120 Hz HDR. */
-    const int fps30 = gp_on("fps30") || stat("/data/ps5-fg-fps30", &(struct stat){0}) == 0;
+    const int fps30 = stat("/data/ps5-fg-fps30", &(struct stat){0}) == 0;
     if (!fps && gp_on("120hz") && fps30 && !said)
         out("game patches: 120 Hz output with 30 fps step (/data/ps5-fg-fps30) - no fps unlock\n");
     if (!fps && gp_on("120hz") && !fps30)

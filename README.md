@@ -54,7 +54,7 @@ FloridaPerf targets **Base PS5** displays running at **120 Hz / 1440p HDR**. It 
 - **Direct-Flip Share & Home Button Handoff**: Automatically restores native direct-flip when system UI is active (`Share` capture, `Home` switcher) or when switched to `OFF`, preventing stale generated-frame captures.
 - **120 Hz Paused & Map Menus**: Uncapped 120 Hz menu pacing (`menufps-120`) with reduced transition stutter when entering or leaving the map screen.
 - **In-Game Menu & FloridaPerf Stats Overlay**:
-  - Minimalistic right-aligned menu opened via **`L1 + R1 + Touchpad`**.
+  - Small menu card at the right-centre of the screen, in the stats card's style, opened via **`L1 + R1 + Touchpad`**.
   - Compact **FloridaPerf Stats** card aligned under GTA VI's top-left status bars showing base/output FPS, 1% low, live frametime graph, CPU/GPU/SoC temperatures, fan speed, and power draw.
 - **GTA VI-Centric Patches & Thermal Control**:
   - **70°C fan target** (`fan-70`), skip intro logos (`patch-skipintro`), motion blur off (`patch-noblur`), Story weather fix (`patch-weather-story`), close-game fix (`patch-closefix`), and simplified graphics lowering (`PERFORMANCE` vs `PS5 MODE`). Zero custom XML patch loader.
@@ -68,8 +68,8 @@ FloridaPerf targets **Base PS5** displays running at **120 Hz / 1440p HDR**. It 
 |---|---|
 | **`L1 + R1 + Touchpad`** | Open / close the FloridaPerf in-game menu |
 | **`Up / Down`** | Select setting |
-| **`Left / Right / Cross`** | Change value |
-| **`L1 / R1`** | Switch menu pages (`Frame Gen` · `Tuning` · `Patches` · `Upscaling`) |
+| **`Left / Right / Cross`** | Change value; on `Tuning`, `Upscaling` or `Patches`: open that page (`Right / Cross`) |
+| **`Circle`** | Back to the first page, or close the menu |
 
 </details>
 
@@ -82,7 +82,7 @@ FloridaPerf mirrors all active `/data/ps5-fg-*` switches into **`/data/ps5-fg/se
 - `#name` — switch disabled (remove `#`, no space before name)
 - `## ...` — comment / description
 
-On launch, FloridaPerf compares `/data/ps5-fg/settings.txt` against `settings.applied` and applies only lines you changed, preserving changes made in the in-game menu. See [`config/settings.txt`](config/settings.txt) for the full commented default file (24 active switches matching the `60FPS+ PERF` default).
+On launch, FloridaPerf compares `/data/ps5-fg/settings.txt` against `settings.applied` and applies only lines you changed, preserving changes made in the in-game menu. See [`config/settings.txt`](config/settings.txt) for the full commented default file (23 active switches matching the `60FPS+ PERF` default).
 
 </details>
 
@@ -126,4 +126,4 @@ Built upon and incorporating components from:
 - **[`windystrife/ps5-vicefx`](https://github.com/windystrife/ps5-vicefx)** — FSR4 integration & GTA VI graphics research
 - **AMD FidelityFX SDK** — FidelityFX Super Resolution (FSR 3.1 / FSR 4) shaders and compute passes (MIT)
 - **Mihawk-99** — Mesa-derived PS5 Vulkan driver (`driver/`, `Copyright (C) 2026 Mihawk-99`)
-- **DejaVu Fonts** — Embedded menu & stats overlay typeface (`third_party/fonts/`)
+- **DejaVu Fonts** — Embedded menu & stats overlay typeface (`third_party/dejavu-fonts/`)

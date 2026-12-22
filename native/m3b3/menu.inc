@@ -321,7 +321,7 @@ static void mp_summary(char *s, size_t n, const mp_preset &p)
 /* the Preset row's help for what it shows */
 static const char *mp_make_help(int shown, bool stock)
 {
-    char l1[200], l2[200], c1[200], c2[200], sum[160];
+    char l1[200], l2[200], sum[160];
     if (shown >= 0)
         mp_summary(sum, sizeof(sum), g_mp[shown]);
     if (shown == 0)
@@ -342,11 +342,9 @@ static const char *mp_make_help(int shown, bool stock)
         snprintf(l2, sizeof(l2), "Left / right picks any FloridaPerf preset.");
     else
         snprintf(l2, sizeof(l2), "keep your overlay and FOV choices untouched).");
-    const float hw = (float)(MD_W - 2 * MD_L);
     g_mp_help_i ^= 1;
     char *h = g_mp_help[g_mp_help_i];
-    snprintf(h, sizeof(g_mp_help[0]), "%s\n%s", md_fit(MF_HELP, l1, hw, c1, sizeof(c1)),
-             md_fit(MF_HELP, l2, hw, c2, sizeof(c2)));
+    snprintf(h, sizeof(g_mp_help[0]), "%s\n%s", l1, l2);
     return h;
 }
 static int menu_render_top(void);
@@ -818,6 +816,13 @@ static bool menu_hz_wanted(void)
     const int m = g_ival[IT_MODE];
     return m == MODE_OTHER ? flag_on("patch-120hz") : true;
 }
+static int gfx_from_switches(void)
+{
+    return !flag_on("patch-seriess-off") && !flag_on("patch-lightgfx-off") &&
+                   (flag_on("patch-seriess") || flag_on("patch-seriess-low"))
+               ? GFX_PERF
+               : GFX_PS5;
+}
 static void menu_read_values(void)
 {
     g_ival[IT_MODE] = menu_mode_from_switches();
@@ -835,9 +840,7 @@ static void menu_read_values(void)
     g_ival[IT_MENUFPS] = flag_on("menufps-120") ? 2 : flag_on("menufps-60") ? 1 : 0;
     g_ival[IT_FAN] = fan_from_switches([](const char *name, void *) { return flag_on(name) ? 1 : 0; }, nullptr);
     g_ival[IT_ULKEEP] = flag_on("upscale-keep") ? 1 : 0;
-    const bool gfx_perf = !flag_on("patch-seriess-off") && !flag_on("patch-lightgfx-off") &&
-                          (flag_on("patch-seriess") || flag_on("patch-seriess-low"));
-    g_ival[IT_GFXMODE] = gfx_perf ? GFX_PERF : GFX_PS5;
+    g_ival[IT_GFXMODE] = gfx_from_switches();
     g_ival[IT_OVERLAY] = flag_on("stats") ? OVL_STATS : OVL_OFF;
     g_ival[IT_BLUR] = flag_on("patch-noblur-off") ? BLUR_ON : BLUR_OFF;
     g_ival[IT_SKIPINTRO] = flag_on("patch-skipintro") ? 1 : 0;
@@ -922,6 +925,7 @@ static void menu_write_switches(void)
         flag_set(fan_switch(fsw, sizeof(fsw), i), g_ival[IT_FAN] == i);
     }
     flag_set("upscale-keep", g_ival[IT_ULKEEP] == 1);
+    if (g_ival[IT_GFXMODE] != gfx_from_switches()) /* else hand-made choices (patch-gamegfx, ...) stay as they are */
     {
         const bool gfx_perf = g_ival[IT_GFXMODE] == GFX_PERF;
         flag_set("patch-seriess", gfx_perf);
@@ -1748,9 +1752,6 @@ static void *menu_thread(void *arg)
                 v.vals[i] = id >= 0 && id < IT_COUNT ? g_ival[id] : 0;
             }
             v.real_fps = g_mstat_real, v.gen_fps = g_mstat_gen;
-            v.hdr = hdr;
-            v.ups = g_ival[IT_UPSCALER];
-            v.ups_live = true;
             const uint64_t t0 = tsc();
             md_render(g_mpic.cv, v);
             const uint64_t t1 = tsc();
@@ -1914,17 +1915,6 @@ static void menu_install(void)
     flog("/data/ps5-framegen-logs/ps5-worker.txt", "menu: graphics mode: %s\n",
          g_ival[IT_GFXMODE] == GFX_PERF ? "PERFORMANCE" : "PS5 MODE");
     g_menu_facts_hdr = menu_hdr_now(), g_menu_facts_120 = menu_screen_120();
-    /* a new install (2026-12-03): the payload found no settings on this console and asks for the AUTO preset - what
-     * this menu recommends for this console and screen (a Pro on a 120 Hz screen: 40 -> 120) - once
-     * (native/one/profiles.inc). Applied as if picked on the Preset row; the request is removed. */
-    if (flag_on("preset-auto"))
-    {
-        mp_apply(0);
-        menu_write_switches();
-        flag_set("preset-auto", false);
-        flog("/data/ps5-framegen-logs/ps5-worker.txt", "menu: a new install - the AUTO preset applied (mode %d, generator %d)\n",
-             g_ival[IT_MODE], g_ival[IT_GEN]);
-    }
     mpad_lock();
     menu_refresh();
     mpad_unlock();

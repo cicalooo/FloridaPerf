@@ -1,6 +1,6 @@
 /* profiles.inc - FloridaPerf settings profiles: named sets of /data/ps5-fg-* switches (Base PS5 · 120 Hz HDR).
  *
- * Clean install applies perf-60plus (60FPS+, 2x FSR3 FG, FSR4.1 LITE 1080p -> 1440p, Performance graphics, 70C fan,
+ * Clean install applies perf-60plus (60FPS+, 2x FSR3 FG, GAME TAA 1080p -> 1440p, Performance graphics, 70C fan,
  * Story weather fix, FloridaPerf Stats overlay). Consoles with existing settings are left untouched. */
 #ifndef FG_PROFILE_ROOT
 #define FG_PROFILE_ROOT "/data"
@@ -95,16 +95,6 @@ static void fg_profile_apply(const struct fg_profile *p, const char *why) {
 }
 
 static int fg_edit_applied = 0;
-static inline void fg_auto_request_drop(const char *why) {
-    const char *const p = FG_PROFILE_ROOT "/ps5-fg-preset-auto";
-    struct stat st;
-    if (stat(p, &st) != 0)
-        return;
-    if (rmdir(p) != 0)
-        (void)unlink(p);
-    out("profile: the AUTO preset request is dropped - %s\n", why);
-}
-
 static void fg_profiles(int model, uint32_t fw) {
     (void)model, (void)fw;
     char path[128];
